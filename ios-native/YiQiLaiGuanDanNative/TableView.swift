@@ -681,12 +681,15 @@ struct TableView: View {
         let cols = max(groups.count, 1)
         let avail = width - 24
         let cardH = cardW * 1.42
-        // 列间距：铺满手牌区，列多时收间距（最小 2），列少时
-        // 间距封顶居中，不散到贴边
-        var gap: CGFloat = 8
+        // 列间距（v2.0.23，Hayden 要求理牌后牌都靠一起）：
+        // 列与列紧贴（固定小间距 3）整排居中，不再分散铺满
+        // 留大空隙；列太多放不下时才收间距甚至轻微叠列，
+        // 手牌大小不缩小
+        var gap: CGFloat = 3
         if cols > 1 {
-            gap = min(34, max(2, (avail - CGFloat(cols) * cardW)
-                                   / CGFloat(cols - 1)))
+            gap = min(3, max(-cardW * 0.38,
+                             (avail - CGFloat(cols) * cardW)
+                                 / CGFloat(cols - 1)))
         }
         let totalW = CGFloat(cols) * cardW + CGFloat(max(0, cols - 1)) * gap
         var groupX: [CGFloat] = []

@@ -87,7 +87,7 @@ final class DealCanvasView: UIView {
         // 压暗层
         let dim = CALayer()
         dim.frame = CGRect(x: 0, y: 0, width: w, height: h)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.20).cgColor
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.10).cgColor
         layer.addSublayer(dim)
 
         // 三家落摞（在飞牌之下）
@@ -552,6 +552,7 @@ enum CardImageCache {
         // 飞行中 2x 足够清晰，落定后真实手牌仍是矢量渲染。
         format.scale = min(UIScreen.main.scale, 2)
         format.opaque = false
+        format.preferredRange = .standard
         return UIGraphicsImageRenderer(size: size, format: format)
     }
 
@@ -587,7 +588,12 @@ enum CardImageCache {
         let corner = max(4, width * 0.12)
         let image = renderer(size: CGSize(width: width, height: height))
             .image { ctx in
-                let rect = CGRect(x: 0, y: 0, width: width, height: height)
+                // v2.0.23 修黑边：牌形内缩 1pt 绘制，描边整条落在
+                // 图片内、边缘留透明抗锯齿带。以前牌形顶满图片
+                // 边缘+黑色描边居中压边，旋转/缩放时外半条描边
+                // 被裁、半透明黑像素与透明底混合，飞行牌一圈黑框。
+                let rect = CGRect(x: 1, y: 1, width: width - 2,
+                                  height: height - 2)
                 let path = UIBezierPath(roundedRect: rect, cornerRadius: corner)
                 ctx.cgContext.saveGState()
                 path.addClip()
@@ -622,7 +628,8 @@ enum CardImageCache {
                                          y: height * 0.66 - bigSize.height / 2))
                 }
                 ctx.cgContext.restoreGState()
-                UIColor.black.withAlphaComponent(0.25).setStroke()
+                // 柔和暖灰金边代替黑描边（与落位手牌一致）
+                goldDark.withAlphaComponent(0.38).setStroke()
                 path.lineWidth = 0.8
                 path.stroke()
                 if let badge {
@@ -700,7 +707,10 @@ enum CardImageCache {
         let corner = max(3, width * 0.12)
         let image = renderer(size: CGSize(width: width, height: height))
             .image { ctx in
-                let rect = CGRect(x: 0, y: 0, width: width, height: height)
+                // v2.0.23 修黑边：同牌面，牌形内缩 1pt、外圈改金边，
+                // 不再是顶满图片边缘的黑色描边
+                let rect = CGRect(x: 1, y: 1, width: width - 2,
+                                  height: height - 2)
                 let path = UIBezierPath(roundedRect: rect, cornerRadius: corner)
                 ctx.cgContext.saveGState()
                 path.addClip()
@@ -725,7 +735,7 @@ enum CardImageCache {
                          at: CGPoint(x: (width - size.width) / 2,
                                      y: (height - size.height) / 2))
                 ctx.cgContext.restoreGState()
-                UIColor.black.withAlphaComponent(0.35).setStroke()
+                gold.withAlphaComponent(0.55).setStroke()
                 path.lineWidth = 0.8
                 path.stroke()
             }

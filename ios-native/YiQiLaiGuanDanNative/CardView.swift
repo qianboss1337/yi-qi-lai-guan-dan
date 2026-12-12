@@ -126,11 +126,14 @@ struct CardFaceView: View, Equatable {
         .frame(width: width, height: height)
         .overlay(
             RoundedRectangle(cornerRadius: cornerRadius)
-                .strokeBorder(selected ? Theme.gold : Color.black.opacity(0.25),
+                // v2.0.23：暖灰金边代替黑描边，阴影柔和不发黑，
+                // 与发牌飞行牌边缘一致（首页漂浮/出牌同此）
+                .strokeBorder(selected ? Theme.gold
+                                       : Theme.goldDark.opacity(0.38),
                               lineWidth: selected ? 2.4 : 0.8))
         .shadow(color: flat ? .clear
                             : (selected ? Theme.gold.opacity(0.65)
-                                        : .black.opacity(0.4)),
+                                        : Theme.navyDeep.opacity(0.35)),
                 radius: flat ? 0 : (selected ? 7 : 3), y: flat ? 0 : 2)
     }
 
@@ -241,8 +244,8 @@ struct CardBackView: View, Equatable {
         .frame(width: width, height: height)
         .overlay(
             RoundedRectangle(cornerRadius: max(3, width * 0.12))
-                .strokeBorder(Color.black.opacity(0.35), lineWidth: 0.8))
-        .shadow(color: flat ? .clear : .black.opacity(0.4),
+                .strokeBorder(Theme.gold.opacity(0.55), lineWidth: 0.8))
+        .shadow(color: flat ? .clear : Theme.navyDeep.opacity(0.35),
                 radius: flat ? 0 : 2.5, y: flat ? 0 : 1.5)
     }
 }
