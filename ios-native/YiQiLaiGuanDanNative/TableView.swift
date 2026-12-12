@@ -637,16 +637,20 @@ struct TableView: View {
             HStack(spacing: 8) {
                 seatBadge(seat: 0, compact: true)
                 Spacer()
+                // 托管按钮（v2.0.33 Hayden 追加）：开启托管后
+                // 显示「托管中」并高亮呼吸，与手牌发暗同步；
+                // 再点或点中央「取消托管」大字恢复「托管」。
                 Button {
                     SoundManager.shared.click()
                     vm.setTrustee(!vm.trustee)
                 } label: {
-                    Text(vm.trustee ? "恢复" : "托管")
+                    Text(vm.trustee ? "托管中" : "托管")
                         .font(.system(size: 14.5, weight: .bold))
                         .padding(.horizontal, 15)
                         .padding(.vertical, 8)
                 }
                 .buttonStyle(NavyGoldButtonStyle(prominent: vm.trustee))
+                .modifier(TrusteePulseModifier(active: vm.trustee))
 
                 Button {
                     SoundManager.shared.click()
@@ -693,13 +697,71 @@ struct TableView: View {
         vm.hands.count > 0 ? vm.hands[0] : []
     }
 
-    @ViewBuilder
+    /// 手牌区（v2.0.33 托管效果，参考斗地主托管图）：
+    /// 开启托管后己方手牌整体发暗变灰（降饱和+压暗，横排与
+    /// 理牌列式都生效，点数仍可辨认），手牌中央显示大字
+    /// 「取消托管」（白字橙色描边），点击大字或手牌区域任意处
+    /// 取消托管恢复正常亮度；底部栏按钮同步显示「托管中」。
     private func handArea(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
-        if vm.grouped {
-            groupedHand(width: width, cardW: cardW, handH: handH)
-        } else {
-            normalHand(width: width, cardW: cardW, handH: handH)
+        ZStack {
+            Group {
+                if vm.grouped {
+                    groupedHand(width: width, cardW: cardW, handH: handH)
+                } else {
+                    normalHand(width: width, cardW: cardW, handH: handH)
+                }
+            }
+            .saturation(vm.trustee ? 0.22 : 1.0)
+            .brightness(vm.trustee ? -0.20 : 0)
+            .contrast(vm.trustee ? 0.92 : 1.0)
+            .animation(.easeInOut(duration: 0.3), value: vm.trustee)
+
+            if vm.trustee {
+                // 压暗层 + 点击取消：覆盖整个手牌区，托管时
+                // 手牌手势本就禁用，点任意处取消托管
+                Color.black.opacity(0.16)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        SoundManager.shared.click()
+                        vm.setTrustee(false)
+                    }
+                Text("取消托管")
+                    .font(.system(size: 36, weight: .heavy,
+                                  design: .rounded))
+                    .foregroundStyle(.white)
+                    .shadow(color: Color(red: 0.85, green: 0.38,
+                                         blue: 0.05), radius: 0,
+                            x: 2, y: 2)
+                    .shadow(color: Color(red: 0.85, green: 0.38,
+                                         blue: 0.05), radius: 0,
+                            x: -2, y: 2)
+                    .shadow(color: Color(red: 0.85, green: 0.38,
+                                         blue: 0.05), radius: 0,
+                            x: 2, y: -2)
+                    .shadow(color: Color(red: 0.85, green: 0.38,
+                                         blue: 0.05), radius: 0,
+                            x: -2, y: -2)
+                    .shadow(color: .black.opacity(0.55),
+                            radius: 6, x: 0, y: 3)
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Color.black.opacity(0.28))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16)
+                                    .stroke(Theme.gold.opacity(0.75),
+                                            lineWidth: 1.5)))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        SoundManager.shared.click()
+                        vm.setTrustee(false)
+                    }
+                    .transition(.opacity
+                        .combined(with: .scale(scale: 0.9)))
+            }
         }
+        .animation(.easeInOut(duration: 0.3), value: vm.trustee)
     }
 
     private func normalHand(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
@@ -1125,6 +1187,30 @@ struct TableView: View {
             .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
             .position(x: w / 2, y: h / 2)
         }
+    }
+}
+
+/// 托管中按钮呼吸高亮（v2.0.33）：托管开启时金色光晕
+/// 脉冲呼吸，一眼看出托管中；关闭立即停。
+private struct TrusteePulseModifier: ViewModifier {
+    let active: Bool
+    @State private var pulse = false
+
+    func body(content: Content) -> some View {
+        content
+            .shadow(color: Theme.gold.opacity(active
+                        ? (pulse ? 0.85 : 0.25) : 0),
+                    radius: active ? (pulse ? 12 : 5) : 0)
+            .scaleEffect(active && pulse ? 1.05 : 1.0)
+            .animation(active
+                ? .easeInOut(duration: 0.8).repeatForever(
+                    autoreverses: true)
+                : .easeInOut(duration: 0.2),
+                value: pulse)
+            .onChange(of: active) { _, on in
+                pulse = on
+            }
+            .onAppear { pulse = active }
     }
 }
 
