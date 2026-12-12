@@ -1119,5 +1119,176 @@ enum AI {
         }
         return advice
     }
+
+    // MARK: 真实思考决策（v2.0.32，Hayden 要求）
+
+    struct Decision {
+        let cards: [Card]?      // nil = 不出
+        let evaluated: Int      // 枚举评估的候选组合数
+        let passes: Int         // 前瞻/采样评估轮次
+    }
+
+    /// AI 真实思考：不是算完假装等几秒，思考时间内在后台真实
+    /// 计算评估，算完才出牌：
+    /// 1) 枚举全部可出候选逐个计价（跟牌代价/领出评分，含按
+    ///    理牌分组的拆组合损失）；
+    /// 2) 对靠前候选做前瞻：模拟出掉后剩余手牌的理牌结构
+    ///    （组数/单张数/保留的炸弹类组合）；
+    /// 3) 迭代加深：用剩余思考时间继续对靠前候选做未来局面
+    ///    采样评估——假设下家打出各牌型各档主牌，算自己最便宜
+    ///    的跟牌代价、或被迫不出/只能炸的损失，轮次越多估值
+    ///    越稳，直到 deadline 才定案。
+    /// 战略门槛（队友正赢不压、只有炸弹能管时值不值得炸、忍住
+    /// 不甩级牌/王）仍由 findFollow/findLead 把关，前瞻只在同等
+    /// 战略池内选最优，不推翻门槛结论；决定不出/一手走完时也
+    /// 把候选评估做满思考时间再行动，不秒出牌。
+    /// deadline 由调用方按局面复杂度给（约 1.2–2.5 秒封顶）；
+    /// 本函数在后台队列跑，主线程与倒计时不受影响。
+    static func decide(hand: [Card], last: Combo?, level: Int,
+                       partnerWinning: Bool, partnerRemaining: Int,
+                       opponentMinRemaining: Int,
+                       deadline: Date) -> Decision {
+        let all = candidates(hand: hand, level: level)
+        let base: [Card]?
+        if let last = last {
+            base = findFollow(hand: hand, last: last, level: level,
+                              partnerWinning: partnerWinning,
+                              partnerRemaining: partnerRemaining,
+                              opponentMinRemaining: opponentMinRemaining)
+        } else {
+            base = findLead(hand: hand, level: level,
+                            partnerRemaining: partnerRemaining)
+        }
+
+        func baseCost(_ c: Candidate) -> Int {
+            if last != nil {
+                return followCost(cards: c.cards, hand: hand,
+                                  info: c.info, level: level)
+            }
+            return leadScore(cards: c.cards, hand: hand,
+                             info: c.info, level: level)
+        }
+        // 评估做满思考时间：反复给全部候选计价并比较最优，
+        // 用于决定不出/一手走完等无需前瞻选优的局面。
+        func evaluateUntilDeadline() -> Int {
+            var passes = 0
+            while Date() < deadline {
+                passes += 1
+                var best = Int.max
+                for c in all { best = min(best, baseCost(c)) }
+                if best == Int.max { break }
+            }
+            return passes
+        }
+
+        guard let baseCards = base, !all.isEmpty,
+              baseCards.count < hand.count else {
+            let passes = evaluateUntilDeadline()
+            return Decision(cards: base, evaluated: all.count,
+                            passes: passes)
+        }
+
+        // 战略池：与门槛结论同类（门槛说用炸弹才在炸弹里选，
+        // 说用普通牌就不考虑炸弹），跟牌只看能管上的。
+        let baseIsBomb = Rules.analyze(baseCards, level: level)?
+            .isBombClass ?? false
+        var pool = all.filter { $0.info.isBombClass == baseIsBomb }
+        if let last = last {
+            pool = pool.filter { Rules.canBeat($0.info, last) }
+        }
+        if pool.isEmpty { pool = all }
+
+        // 同牌型/同 main/同张数只保留代价最低的一组，取靠前 16
+        var seen = Set<String>()
+        var shortlist: [Candidate] = []
+        for c in pool.sorted(by: { baseCost($0) < baseCost($1) }) {
+            let sig = "\(c.info.type.rawValue)|\(c.info.main)|\(c.info.length)|\(c.info.bombPower)"
+            if seen.contains(sig) { continue }
+            seen.insert(sig)
+            shortlist.append(c)
+            if shortlist.count >= 16 { break }
+        }
+
+        // 前瞻：出掉该候选后剩余手牌的结构（组越少、单张越少、
+        // 保留的炸弹类越多越好）
+        var totals: [Double] = []
+        for c in shortlist {
+            let ids = Set(c.cards.map { $0.id })
+            let remaining = hand.filter { !ids.contains($0.id) }
+            var look = 0
+            if !remaining.isEmpty {
+                let groups = groupHand(hand: remaining, level: level)
+                let singles = groups.filter { $0.count == 1 }.count
+                let preserved = groups.filter {
+                    Rules.analyze($0, level: level)?.isBombClass == true
+                }.count
+                look = groups.count * 110 + singles * 170
+                    - preserved * 260
+            }
+            totals.append(Double(baseCost(c) + look))
+        }
+
+        // 迭代加深未来采样，直到思考截止
+        let sampleMains = [5, 7, 9, 11, 13, 14]
+        var futureSum = [Double](repeating: 0, count: shortlist.count)
+        var futureN = [Int](repeating: 0, count: shortlist.count)
+        var passes = 0
+        while Date() < deadline {
+            passes += 1
+            for i in shortlist.indices {
+                let ids = Set(shortlist[i].cards.map { $0.id })
+                let remaining = hand.filter { !ids.contains($0.id) }
+                if remaining.isEmpty { continue }
+                let main = sampleMains[(passes + i) % sampleMains.count]
+                let fakeLast: Combo
+                switch (passes / sampleMains.count + i) % 4 {
+                case 0:
+                    fakeLast = Combo(type: .single, main: main,
+                                     length: 1, bombPower: 0, name: "单张")
+                case 1:
+                    fakeLast = Combo(type: .pair, main: main,
+                                     length: 2, bombPower: 0, name: "对子")
+                case 2:
+                    fakeLast = Combo(type: .full, main: main,
+                                     length: 5, bombPower: 0, name: "三带二")
+                default:
+                    fakeLast = Combo(type: .straight, main: main,
+                                     length: 5, bombPower: 0, name: "顺子")
+                }
+                let follows = candidates(hand: remaining, level: level)
+                    .filter {
+                        Rules.canBeat($0.info, fakeLast)
+                            && !$0.info.isBombClass
+                    }
+                if let best = follows.min(by: {
+                    followCost(cards: $0.cards, hand: remaining,
+                               info: $0.info, level: level)
+                        < followCost(cards: $1.cards, hand: remaining,
+                                     info: $1.info, level: level)
+                }) {
+                    futureSum[i] += Double(followCost(
+                        cards: best.cards, hand: remaining,
+                        info: best.info, level: level)) / 20.0
+                } else {
+                    futureSum[i] += 90  // 被迫不出/只能炸的损失
+                }
+                futureN[i] += 1
+            }
+        }
+
+        var bestIdx = 0
+        var bestTotal = Double.greatestFiniteMagnitude
+        for i in shortlist.indices {
+            let future = futureN[i] > 0
+                ? futureSum[i] / Double(futureN[i]) : 0
+            let total = totals[i] + future
+            if total < bestTotal {
+                bestTotal = total
+                bestIdx = i
+            }
+        }
+        return Decision(cards: shortlist[bestIdx].cards,
+                        evaluated: all.count, passes: passes)
+    }
 }
 

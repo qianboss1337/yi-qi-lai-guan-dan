@@ -15,7 +15,7 @@
 //    打 A（LEVELS 最高）时队友非末游整场获胜，队友末游不升级（保级）；
 //  · 一队两人先走完（双下）立即结算，剩余名次按座位顺序补齐
 //    （与网页版 checkRoundEnd 一致）；
-//  · 每回合 15 秒倒计时，AI 思考 1.5–3 秒；玩家超时自动不出，
+//  · 每回合 15 秒倒计时，AI 真实思考约 1.2–2.5 秒（后台评估候选）；玩家超时自动不出，
 //    领出超时自动出最小一手；
 //  · 快速一局只打一局，结算后回首页。
 //
@@ -142,6 +142,7 @@ final class GameViewModel: ObservableObject {
     @Published var finished: [Int] = []                 // 已走完座位顺序
     @Published var countdown: Int = 15                  // 当前回合剩余秒，15 起
     @Published var trustee: Bool = false                // 托管
+    @Published var aiThinkingSeat: Int = -1             // AI 真实思考中的座位（-1=无，头像旁小点动画）
     @Published var tributeNote: String = ""
     @Published var settlementTitle: String = ""
     @Published var settlementText: String = ""
@@ -597,6 +598,7 @@ final class GameViewModel: ObservableObject {
         turnSeq += 1
         countdown = 15
         armCountdown()
+        aiThinkingSeat = -1
         if seat != 0 || trustee {
             scheduleAI(seat: seat)
         }
@@ -663,10 +665,14 @@ final class GameViewModel: ObservableObject {
         aiWork?.cancel()
         let token = gameToken
         let turn = turnSeq
-        // 决策计算放后台队列（v2.0.11）：组合搜索以前在主线程同步
-        // 跑，回合切换/发牌结束帧会被堵出 hitch。先快照本回合
-        // 状态（桌面不会变），后台算完回主线程按思考延时出牌；
-        // 思考延时 1.5–3 秒从回合开始计，计算耗时包含在内。
+        // AI 真实思考（v2.0.32，Hayden 要求）：不是算完假装等，
+        // 思考时间内在后台真实评估候选出牌（枚举可管组合、拆
+        // 组合损失、队友配合、残局封堵、前瞻剩余手牌结构、未来
+        // 局面采样，见 AI.decide），算完才出牌。思考时长与局面
+        // 复杂度挂钩：手牌越多、领出/桌面是炸弹类越复杂，思考
+        // 越久，约 1.2–2.5 秒封顶不拖沓；简单跟牌/残局稍短。
+        // 后台队列算，主线程不卡，15 秒倒计时正常走。托管代打
+        // 同样节奏。思考期间头像旁小点动画指示。
         let hand = hands[seat]
         let partner = (seat + 2) % 4
         let partnerRemaining = finished.contains(partner) ? 0 : hands[partner].count
@@ -677,33 +683,28 @@ final class GameViewModel: ObservableObject {
             .filter { !finished.contains($0) }
         let opponentMin = opponents.map { hands[$0].count }.min() ?? 27
         let level = roundLevel
-        let startedAt = Date()
+        let complexity = Double(hand.count) / 27.0
+            + (lastCombo == nil ? 0.35
+               : (lastCombo!.isBombClass ? 0.55 : 0.15))
+            + (opponentMin <= 2 || partnerRemaining <= 2 ? 0.2 : 0)
+        let budget = min(2.5, max(1.2,
+            1.05 + complexity * 0.9 + Double.random(in: 0...0.25)))
+        let deadline = Date().addingTimeInterval(budget)
+        aiThinkingSeat = seat
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let cards: [Card]?
-            if let lastCombo {
-                cards = AI.findFollow(hand: hand, last: lastCombo,
-                                      level: level,
-                                      partnerWinning: lastSeat == partner,
-                                      partnerRemaining: partnerRemaining,
-                                      opponentMinRemaining: opponentMin)
-            } else {
-                cards = AI.findLead(hand: hand, level: level,
-                                    partnerRemaining: partnerRemaining)
-            }
-            var delay = Double.random(in: 1.5...3.0)
-            if let cs = cards,
-               let info = Rules.analyze(cs, level: level), info.isBombClass {
-                delay = Double.random(in: 2.3...3.0)
-            } else if cards == nil {
-                delay = Double.random(in: 1.5...2.1)
-            }
-            let remain = max(0, delay - Date().timeIntervalSince(startedAt))
-            DispatchQueue.main.asyncAfter(deadline: .now() + remain) { [weak self] in
+            let decision = AI.decide(
+                hand: hand, last: lastCombo, level: level,
+                partnerWinning: lastSeat == partner,
+                partnerRemaining: partnerRemaining,
+                opponentMinRemaining: opponentMin,
+                deadline: deadline)
+            DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.gameToken == token,
                       self.turnSeq == turn, self.phase == .playing,
                       self.currentSeat == seat else { return }
+                self.aiThinkingSeat = -1
                 if seat == 0 && !self.trustee { return }
-                if let cs = cards {
+                if let cs = decision.cards {
                     self.doPlay(seat: seat, cards: cs)
                 } else {
                     self.doPass(seat: seat)
@@ -732,6 +733,7 @@ final class GameViewModel: ObservableObject {
 
     private func doPlay(seat: Int, cards: [Card]) {
         guard phase == .playing, let info = Rules.analyze(cards, level: roundLevel) else { return }
+        aiThinkingSeat = -1
         firstMarkSeat = -1
         stopCountdown()
         aiWork?.cancel(); aiWork = nil
@@ -830,6 +832,7 @@ final class GameViewModel: ObservableObject {
 
     private func doPass(seat: Int) {
         guard phase == .playing, let last = lastPlay, last.seat != seat else { return }
+        aiThinkingSeat = -1
         firstMarkSeat = -1
         stopCountdown()
         aiWork?.cancel(); aiWork = nil

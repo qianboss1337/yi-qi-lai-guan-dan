@@ -486,6 +486,10 @@ struct TableView: View {
                                     fallback: handCount(seat))
                 }
             }
+            // AI 真实思考指示：思考座位头像旁小点动画
+            if vm.aiThinkingSeat == seat {
+                ThinkingDotsView()
+            }
         }
         .padding(.horizontal, compact ? 7 : 9)
         .padding(.vertical, compact ? 4 : 6)
@@ -1159,6 +1163,29 @@ struct AlarmLightView: View {
                 lit = true
             }
         }
+    }
+}
+
+/// AI 思考指示（v2.0.32）：头像旁三个小点依次呼吸，
+/// 轻微不吵，思考结束自动消失（父视图按 aiThinkingSeat 显示）。
+struct ThinkingDotsView: View {
+    @State private var phase = false
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle()
+                    .fill(Theme.goldLight)
+                    .frame(width: 5, height: 5)
+                    .opacity(phase ? 1.0 : 0.25)
+                    .scaleEffect(phase ? 1.15 : 0.8)
+                    .animation(.easeInOut(duration: 0.45)
+                        .repeatForever(autoreverses: true)
+                        .delay(Double(i) * 0.15), value: phase)
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear { phase = true }
     }
 }
 

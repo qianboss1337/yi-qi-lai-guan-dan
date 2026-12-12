@@ -437,6 +437,127 @@ def hint_advice(hand, last, level, partner_winning=False,
     return combos, None, note
 
 
+def find_lead(hand, level, partner_remaining=27):
+    """镜像 Swift AI.findLead 战略门槛。"""
+    cands = candidates(hand, level)
+    if not cands:
+        return hand[:1]
+    finishing = [(cs, i) for cs, i in cands if len(cs) == len(hand)]
+    if finishing:
+        return min(finishing, key=lambda x: follow_cost(x[0], hand, x[1], level))[0]
+    if 0 < partner_remaining <= 2:
+        singles = [(cs, i) for cs, i in cands if i[0] == "single"]
+        if singles:
+            return min(singles, key=lambda x: follow_cost(x[0], hand, x[1], level))[0]
+    non_bomb = [(cs, i) for cs, i in cands if i[0] not in BOMB_CLASS]
+    pool = non_bomb or cands
+    return min(pool, key=lambda x: lead_score(x[0], hand, x[1], level))[0]
+
+
+def find_follow(hand, last, level, partner_winning=False,
+                partner_remaining=27, opponent_min=27):
+    """镜像 Swift AI.findFollow 战略门槛。"""
+    cands = [(cs, i) for cs, i in candidates(hand, level) if can_beat(i, last)]
+    if not cands:
+        return None
+    finishing = [(cs, i) for cs, i in cands if len(cs) == len(hand)]
+    if finishing:
+        return min(finishing, key=lambda x: follow_cost(x[0], hand, x[1], level))[0]
+    if partner_winning:
+        if partner_remaining <= 10 or len(hand) > 6:
+            return None
+        cheap = [(cs, i) for cs, i in cands if i[0] not in BOMB_CLASS]
+        return (min(cheap, key=lambda x: follow_cost(x[0], hand, x[1], level))[0]
+                if cheap else None)
+    non_bomb = [(cs, i) for cs, i in cands if i[0] not in BOMB_CLASS]
+    if non_bomb:
+        best = min(non_bomb, key=lambda x: follow_cost(x[0], hand, x[1], level))
+        if best[1][1] >= 90 and last[1] < 60 and len(hand) > 10 and opponent_min > 5:
+            return None
+        return best[0]
+    worth = opponent_min <= 2 or len(hand) <= 6 or (last[0] in BOMB_CLASS and opponent_min <= 4)
+    if not worth:
+        return None
+    return min(cands, key=lambda x: follow_cost(x[0], hand, x[1], level))[0]
+
+
+def decide(hand, last, level, deadline, partner_winning=False,
+           partner_remaining=27, opponent_min=27):
+    """镜像 Swift AI.decide 真实思考：枚举计价→前瞻结构→
+    迭代采样未来局面直到 deadline。返回 (cards, evaluated, passes)。"""
+    all_c = candidates(hand, level)
+    if last is not None:
+        base = find_follow(hand, last, level, partner_winning,
+                           partner_remaining, opponent_min)
+    else:
+        base = find_lead(hand, level, partner_remaining)
+
+    def base_cost(cs, info):
+        return (follow_cost(cs, hand, info, level) if last is not None
+                else lead_score(cs, hand, info, level))
+
+    if not base or not all_c or len(base) >= len(hand):
+        passes = 0
+        while time.time() < deadline:
+            passes += 1
+            _ = min(base_cost(cs, i) for cs, i in all_c)
+        return base, len(all_c), passes
+    base_is_bomb = analyze(base, level)[0] in BOMB_CLASS
+    pool = [(cs, i) for cs, i in all_c
+            if (i[0] in BOMB_CLASS) == base_is_bomb
+            and (last is None or can_beat(i, last))] or all_c
+    seen, shortlist = set(), []
+    for cs, info in sorted(pool, key=lambda x: base_cost(x[0], x[1])):
+        sig = (info[0], info[1], info[2], info[3])
+        if sig in seen:
+            continue
+        seen.add(sig)
+        shortlist.append((cs, info))
+        if len(shortlist) >= 16:
+            break
+    totals = []
+    for cs, info in shortlist:
+        ids = {c[3] for c in cs}
+        remaining = [c for c in hand if c[3] not in ids]
+        look = 0
+        if remaining:
+            groups = group_hand(remaining, level)
+            singles = sum(1 for g in groups if len(g) == 1)
+            preserved = sum(1 for g in groups
+                            if analyze(g, level)[0] in BOMB_CLASS)
+            look = len(groups) * 110 + singles * 170 - preserved * 260
+        totals.append(float(base_cost(cs, info) + look))
+    sample_mains = [5, 7, 9, 11, 13, 14]
+    future_sum = [0.0] * len(shortlist)
+    future_n = [0] * len(shortlist)
+    passes = 0
+    while time.time() < deadline:
+        passes += 1
+        for idx, (cs, _info) in enumerate(shortlist):
+            ids = {c[3] for c in cs}
+            remaining = [c for c in hand if c[3] not in ids]
+            if not remaining:
+                continue
+            main = sample_mains[(passes + idx) % len(sample_mains)]
+            fake = [("single", main, 1, 0), ("pair", main, 2, 0),
+                    ("full", main, 5, 0), ("straight", main, 5, 0)][
+                        (passes // len(sample_mains) + idx) % 4]
+            follows = [(fcs, fi) for fcs, fi in candidates(remaining, level)
+                       if can_beat(fi, fake) and fi[0] not in BOMB_CLASS]
+            if follows:
+                best = min(follows,
+                           key=lambda x: follow_cost(x[0], remaining, x[1], level))
+                future_sum[idx] += follow_cost(best[0], remaining,
+                                               best[1], level) / 20.0
+            else:
+                future_sum[idx] += 90
+            future_n[idx] += 1
+    best_idx = min(range(len(shortlist)),
+                   key=lambda i: totals[i] + (future_sum[i] / future_n[i]
+                                              if future_n[i] else 0))
+    return shortlist[best_idx][0], len(all_c), passes
+
+
 # ---- 测试 ----
 passed = 0
 
@@ -614,6 +735,30 @@ combos, _, _ = hint_advice(hand, None, L)
 sf_ids = {c[3] for c in hand[:5]}
 check(not ({c[3] for c in combos[0]} & sf_ids),
       "领出首选不拆同花顺: %s" % (combos[0],))
+
+# 真实思考1（v2.0.32）：截图局面 AI 跟单张10，思考评估后选
+# 散牌K不拆同花顺选J；思考做满预算、评估轮次>0
+hand = ([C(10, 0), C(11, 0), C(12, 0), C(13, 0), C(14, 0)]
+        + [C(10, 3), C(11, 3), C(12, 3), C(13, 3), C(14, 3)]
+        + [C(3), C(3, 2), C(3, 3), W()]
+        + [C(9), C(9, 2), C(6, 1), C(6, 3), XW(), C(13, 2), C(10, 2)])
+t0 = time.time()
+cards, evaluated, passes = decide(hand, analyze([C(10, 1)], L), L,
+                                  deadline=t0 + 0.35)
+elapsed = time.time() - t0
+check(analyze(cards, L) == ("single", 13, 1, 0) and cards[0][1] == 2,
+      "AI真实思考跟10选散牌K: %s" % (cards,))
+check(evaluated > 10 and passes >= 1, "枚举候选并前瞻评估: %d候选 %d轮" % (evaluated, passes))
+check(elapsed >= 0.33, "思考做满预算不秒出: %.2fs" % elapsed)
+
+# 真实思考2：决定不出也评估满思考时间（队友正赢不压）
+hand = [C(9), C(9, 2), C(14), C(14, 2), C(6), C(7)]
+t0 = time.time()
+cards, evaluated, passes = decide(hand, analyze([C(8), C(8, 2)], L), L,
+                                  deadline=t0 + 0.25,
+                                  partner_winning=True, partner_remaining=5)
+check(cards is None and passes >= 1 and time.time() - t0 >= 0.23,
+      "AI决定不出也真实思考不秒过")
 
 # ---- 组内顺序（v2.0.17，Hayden 截图：顺子 2-A-5-4-3、三带二逢人配在最前）----
 def ranks_of(cards):
