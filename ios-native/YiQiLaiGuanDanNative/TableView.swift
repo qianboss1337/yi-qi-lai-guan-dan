@@ -119,13 +119,14 @@ struct TableView: View {
 
                 if vm.firstMarkSeat >= 0
                     && (vm.phase == .tribute || vm.phase == .playing) {
-                    firstMarkView
+                    FirstMarkView()
                         .position(firstMarkPosition(seat: vm.firstMarkSeat,
                                                     w: w, h: h, handTop: handTop))
                 }
                 if vm.phase == .dealing {
-                    dealingOverlay(w: w, h: h, cardW: cardW,
-                                   handTop: handTop, handH: handH)
+                    DealOverlayView(vm: vm, hand: myHand, w: w, h: h,
+                                    cardW: cardW, handTop: handTop,
+                                    handH: handH)
                 }
                 if vm.phase == .tribute && !vm.tributeNote.isEmpty {
                     tributePanel
@@ -684,7 +685,7 @@ struct TableView: View {
 
     // MARK: - 阶段面板
 
-    // MARK: - 发牌动画（v2.0.4，不可跳过，约 2.8 秒）
+    // MARK: - 发牌动画（v2.0.5，不可跳过，约 2.8 秒）
     //
     // 中央牌堆逐轮顺时针连发：每轮每家 2 张（共 14 轮 56 手），
     // 牌背带弧线/旋转/缩放飞向三家面前落摞；自己手牌正面逐张
@@ -693,6 +694,101 @@ struct TableView: View {
     // 状态机自动衔接进贡/开打并启动倒计时。点按只防误触、
     // 不结束动画（Hayden 明确要求不可跳过）。
     // TimelineView 按真实时间插值，120Hz 下逐帧流畅。
+
+    /// 首出标记位置：首出玩家出牌区居中。
+    private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
+                                   handTop: CGFloat) -> CGPoint {
+        switch seat {
+        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
+        case 2: return CGPoint(x: w / 2, y: h * 0.31)
+        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
+        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
+        }
+    }
+
+    private var tributePanel: some View {
+        VStack(spacing: 8) {
+            Text("进贡")
+                .font(.system(size: 22, weight: .black, design: .rounded))
+                .foregroundStyle(Theme.goldGradient)
+            Text(vm.tributeNote)
+                .font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(Theme.cream)
+                .multilineTextAlignment(.center)
+                .lineLimit(5)
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 18)
+        .frame(maxWidth: 520)
+        .background(Theme.navy.opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18)
+            .strokeBorder(Theme.goldBorder, lineWidth: 1.6))
+        .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
+        .allowsHitTesting(false)
+    }
+
+    private func settlementOverlay(w: CGFloat, h: CGFloat) -> some View {
+        let buttonTitle: String
+        if vm.mode == .quick {
+            buttonTitle = "回到首页"
+        } else if vm.matchOver {
+            buttonTitle = "重新开赛"
+        } else {
+            buttonTitle = "下一局"
+        }
+        return ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text(vm.settlementTitle.isEmpty ? "本局结束" : vm.settlementTitle)
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundStyle(Theme.goldGradient)
+                    .shadow(color: Theme.gold.opacity(0.4), radius: 10)
+                if !vm.settlementText.isEmpty {
+                    ScrollView(showsIndicators: false) {
+                        Text(vm.settlementText)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Theme.cream)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(5)
+                    }
+                    .frame(maxHeight: h * 0.42)
+                }
+                Button {
+                    SoundManager.shared.click()
+                    SoundManager.shared.haptic()
+                    vm.nextRound()
+                } label: {
+                    Text(buttonTitle)
+                        .font(.system(size: 20, weight: .black, design: .rounded))
+                        .padding(.horizontal, 52)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(NavyGoldButtonStyle(prominent: true))
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 28)
+            .frame(maxWidth: min(560, w - 48))
+            .background(
+                LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
+                               startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22)
+                .strokeBorder(Theme.goldBorder, lineWidth: 1.8))
+            .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
+            .position(x: w / 2, y: h / 2)
+        }
+    }
+}
+
+/// 发牌动画层（独立结构体，隔离 SwiftUI 类型检查负担）。
+private struct DealOverlayView: View {
+    @ObservedObject var vm: GameViewModel
+    var hand: [Card]
+    var w: CGFloat
+    var h: CGFloat
+    var cardW: CGFloat
+    var handTop: CGFloat
+    var handH: CGFloat
 
     private func clamp01(_ v: Double) -> Double { min(max(v, 0), 1) }
     private func easeOutCubic(_ v: Double) -> Double {
@@ -716,6 +812,17 @@ struct TableView: View {
         return CGPoint(x: CGFloat(x), y: CGFloat(y))
     }
 
+    /// 首出标记位置：首出玩家出牌区居中（与主牌桌一致）。
+    private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
+                                   handTop: CGFloat) -> CGPoint {
+        switch seat {
+        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
+        case 2: return CGPoint(x: w / 2, y: h * 0.31)
+        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
+        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
+        }
+    }
+
     private func deckPosition(w: CGFloat, h: CGFloat) -> CGPoint {
         CGPoint(x: w / 2, y: h * 0.40)
     }
@@ -732,36 +839,7 @@ struct TableView: View {
         }
     }
 
-    /// 首出标记位置：首出玩家出牌区居中。
-    private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
-                                   handTop: CGFloat) -> CGPoint {
-        switch seat {
-        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
-        case 2: return CGPoint(x: w / 2, y: h * 0.31)
-        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
-        }
-    }
-
-    private var firstMarkView: some View {
-        Text("首 出")
-            .font(.system(size: 16, weight: .black, design: .rounded))
-            .foregroundStyle(Color(red: 0.48, green: 0.24, blue: 0.0))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 7)
-            .background(LinearGradient(
-                colors: [Color(red: 1.0, green: 0.88, blue: 0.40),
-                         Color(red: 0.96, green: 0.65, blue: 0.10)],
-                startPoint: .top, endPoint: .bottom), in: Capsule())
-            .overlay(Capsule().strokeBorder(
-                Color(red: 1.0, green: 0.95, blue: 0.75), lineWidth: 2))
-            .shadow(color: Theme.gold.opacity(0.9), radius: 12)
-            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-            .allowsHitTesting(false)
-    }
-
-    private func dealingOverlay(w: CGFloat, h: CGFloat, cardW: CGFloat,
-                                handTop: CGFloat, handH: CGFloat) -> some View {
+    var body: some View {
         TimelineView(.animation) { timeline in
             let elapsed = max(0, timeline.date.timeIntervalSince(vm.dealStartedAt))
             ZStack {
@@ -805,7 +883,7 @@ struct TableView: View {
                 if elapsed >= DealTiming.firstMarkStart, vm.firstMarkSeat >= 0 {
                     let pop = easeOutCubic(
                         (elapsed - DealTiming.firstMarkStart) / 0.24)
-                    firstMarkView
+                    FirstMarkView()
                         .scaleEffect(CGFloat(0.6 + 0.4 * pop))
                         .opacity(pop)
                         .position(firstMarkPosition(seat: vm.firstMarkSeat,
@@ -832,7 +910,7 @@ struct TableView: View {
                 Circle()
                     .strokeBorder(Theme.gold.opacity(0.45), lineWidth: 2)
                     .frame(width: 92, height: 92)
-                    .scaleEffect(1 + 0.07 * sin(elapsed * 6))
+                    .scaleEffect(CGFloat(1 + 0.07 * sin(elapsed * 6)))
                     .opacity(0.75)
                 ForEach(0..<3, id: \.self) { i in
                     CardBackView(width: 46)
@@ -894,7 +972,7 @@ struct TableView: View {
         if seat == 0 {
             // 自己手牌：正面逐张飞入底排（排序后的顺序）
             let indices = [flightIndex * 2, flightIndex * 2 + 1]
-                .filter { $0 < myHand.count }
+                .filter { $0 < hand.count }
             ForEach(indices, id: \.self) { index in
                 ownDealCardView(index: index, emission: emission,
                                 pairOffset: index - flightIndex * 2,
@@ -954,7 +1032,7 @@ struct TableView: View {
                 rotation = tilt * (1 - settle)
                 scale = lerp(1.07, 1.0, settle)
             }
-            CardView(card: myHand[index], width: cardW, selected: false,
+            CardView(card: hand[index], width: cardW, selected: false,
                      levelRank: vm.roundLevel)
                 .rotationEffect(.degrees(rotation))
                 .scaleEffect(scale)
@@ -967,7 +1045,7 @@ struct TableView: View {
     private func ownCardFinalPosition(index: Int, w: CGFloat, cardW: CGFloat,
                                       handTop: CGFloat,
                                       handH: CGFloat) -> CGPoint {
-        let n = max(myHand.count, 1)
+        let n = max(hand.count, 1)
         let avail = w - 24
         let step: CGFloat = n > 1
             ? min(cardW * 0.64, (avail - cardW) / CGFloat(n - 1))
@@ -1064,77 +1142,24 @@ struct TableView: View {
         .opacity(pop * fadeOut)
         .allowsHitTesting(false)
     }
+}
 
-    private var tributePanel: some View {
-        VStack(spacing: 8) {
-            Text("进贡")
-                .font(.system(size: 22, weight: .black, design: .rounded))
-                .foregroundStyle(Theme.goldGradient)
-            Text(vm.tributeNote)
-                .font(.system(size: 15.5, weight: .semibold))
-                .foregroundStyle(Theme.cream)
-                .multilineTextAlignment(.center)
-                .lineLimit(5)
-        }
-        .padding(.horizontal, 26)
-        .padding(.vertical, 18)
-        .frame(maxWidth: 520)
-        .background(Theme.navy.opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18)
-            .strokeBorder(Theme.goldBorder, lineWidth: 1.6))
-        .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
-        .allowsHitTesting(false)
-    }
-
-    private func settlementOverlay(w: CGFloat, h: CGFloat) -> some View {
-        let buttonTitle: String
-        if vm.mode == .quick {
-            buttonTitle = "回到首页"
-        } else if vm.matchOver {
-            buttonTitle = "重新开赛"
-        } else {
-            buttonTitle = "下一局"
-        }
-        return ZStack {
-            Color.black.opacity(0.5).ignoresSafeArea()
-            VStack(spacing: 14) {
-                Text(vm.settlementTitle.isEmpty ? "本局结束" : vm.settlementTitle)
-                    .font(.system(size: 32, weight: .black, design: .rounded))
-                    .foregroundStyle(Theme.goldGradient)
-                    .shadow(color: Theme.gold.opacity(0.4), radius: 10)
-                if !vm.settlementText.isEmpty {
-                    ScrollView(showsIndicators: false) {
-                        Text(vm.settlementText)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(Theme.cream)
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(5)
-                    }
-                    .frame(maxHeight: h * 0.42)
-                }
-                Button {
-                    SoundManager.shared.click()
-                    SoundManager.shared.haptic()
-                    vm.nextRound()
-                } label: {
-                    Text(buttonTitle)
-                        .font(.system(size: 20, weight: .black, design: .rounded))
-                        .padding(.horizontal, 52)
-                        .padding(.vertical, 14)
-                }
-                .buttonStyle(NavyGoldButtonStyle(prominent: true))
-            }
-            .padding(.horizontal, 36)
-            .padding(.vertical, 28)
-            .frame(maxWidth: min(560, w - 48))
-            .background(
-                LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
-                               startPoint: .top, endPoint: .bottom),
-                in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22)
-                .strokeBorder(Theme.goldBorder, lineWidth: 1.8))
-            .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
-            .position(x: w / 2, y: h / 2)
-        }
+/// 首出标记：金色发光胶囊，首手出/不出后消失。
+struct FirstMarkView: View {
+    var body: some View {
+        Text("首 出")
+            .font(.system(size: 16, weight: .black, design: .rounded))
+            .foregroundStyle(Color(red: 0.48, green: 0.24, blue: 0.0))
+            .padding(.horizontal, 18)
+            .padding(.vertical, 7)
+            .background(LinearGradient(
+                colors: [Color(red: 1.0, green: 0.88, blue: 0.40),
+                         Color(red: 0.96, green: 0.65, blue: 0.10)],
+                startPoint: .top, endPoint: .bottom), in: Capsule())
+            .overlay(Capsule().strokeBorder(
+                Color(red: 1.0, green: 0.95, blue: 0.75), lineWidth: 2))
+            .shadow(color: Theme.gold.opacity(0.9), radius: 12)
+            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+            .allowsHitTesting(false)
     }
 }

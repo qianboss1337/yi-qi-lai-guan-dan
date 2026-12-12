@@ -37,7 +37,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.4")
+                        Text("v2.0.5")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)
@@ -137,8 +137,12 @@ struct HomeView: View {
     }
 }
 
-/// 9 张漂浮牌：缓慢上下浮动 + 轻微旋转，可拖动（拖动时高亮放大，
-/// 沿轨迹留下金色粒子并自然消散，照网页版效果）。
+/// 9 张漂浮牌：无规则随意飘（Hayden 明确要求）——每张牌独立随机
+/// 轨迹/速度/方向/旋转摆动，彼此不同步，像在空中随意漂浮游走；
+/// 速度约比旧版正弦浮动快一倍，活泼但不眼花。碰到首页边界柔和
+/// 转向不飞出屏幕，中央标题/按钮区有柔和排斥不长久遮挡。
+/// 可拖动（拖动高亮放大 + 金色粒子轨迹），松手后从当前位置以
+/// 拖动速度继续随意飘，不回弹回原位。
 private struct FloatingCardsView: View {
     var size: CGSize
 
@@ -147,26 +151,37 @@ private struct FloatingCardsView: View {
         var suit: String
         var red: Bool
         var joker: Int
-        var x: CGFloat   // 相对位置 0...1
+        var x: CGFloat   // 初始相对位置 0...1（之后自由游走）
         var y: CGFloat
         var rot: Double
-        var phase: Double
     }
 
     private let specs: [Spec] = [
-        Spec(rank: "", suit: "", red: true, joker: 2, x: 0.10, y: 0.22, rot: -14, phase: 0.0),
-        Spec(rank: "A", suit: "♠", red: false, joker: 0, x: 0.24, y: 0.78, rot: 10, phase: 1.1),
-        Spec(rank: "K", suit: "♥", red: true, joker: 0, x: 0.88, y: 0.20, rot: 13, phase: 2.2),
-        Spec(rank: "", suit: "", red: false, joker: 1, x: 0.91, y: 0.76, rot: -10, phase: 0.7),
-        Spec(rank: "Q", suit: "♦", red: true, joker: 0, x: 0.05, y: 0.52, rot: 8, phase: 3.0),
-        Spec(rank: "J", suit: "♣", red: false, joker: 0, x: 0.96, y: 0.48, rot: -7, phase: 1.8),
-        Spec(rank: "10", suit: "♥", red: true, joker: 0, x: 0.36, y: 0.13, rot: -6, phase: 2.7),
-        Spec(rank: "9", suit: "♠", red: false, joker: 0, x: 0.66, y: 0.86, rot: 7, phase: 0.4),
-        Spec(rank: "8", suit: "♦", red: true, joker: 0, x: 0.70, y: 0.11, rot: 5, phase: 3.6)
+        Spec(rank: "", suit: "", red: true, joker: 2, x: 0.10, y: 0.22, rot: -14),
+        Spec(rank: "A", suit: "♠", red: false, joker: 0, x: 0.24, y: 0.78, rot: 10),
+        Spec(rank: "K", suit: "♥", red: true, joker: 0, x: 0.88, y: 0.20, rot: 13),
+        Spec(rank: "", suit: "", red: false, joker: 1, x: 0.91, y: 0.76, rot: -10),
+        Spec(rank: "Q", suit: "♦", red: true, joker: 0, x: 0.05, y: 0.52, rot: 8),
+        Spec(rank: "J", suit: "♣", red: false, joker: 0, x: 0.96, y: 0.48, rot: -7),
+        Spec(rank: "10", suit: "♥", red: true, joker: 0, x: 0.36, y: 0.13, rot: -6),
+        Spec(rank: "9", suit: "♠", red: false, joker: 0, x: 0.66, y: 0.86, rot: 7),
+        Spec(rank: "8", suit: "♦", red: true, joker: 0, x: 0.70, y: 0.11, rot: 5)
     ]
 
-    @State private var dragOffsets: [Int: CGSize] = [:]
+    // 每张牌独立的漂浮状态（位置/速度/转角/角速度/目标速度）
+    @State private var positions: [CGPoint] = []
+    @State private var velocities: [CGVector] = []
+    @State private var rotations: [Double] = []
+    @State private var rotVels: [Double] = []
+    @State private var targetSpeeds: [CGFloat] = []
+    @State private var lastSize: CGSize = .zero
+    @State private var lastTick: Date? = nil
+
     @State private var dragging: Int? = nil
+    @State private var dragStartPos: CGPoint = .zero
+    @State private var dragVelocity: CGVector = .zero
+    @State private var lastDragPos: CGPoint = .zero
+    @State private var lastDragTime: Date = Date()
 
     // 拖动金色粒子轨迹
     private struct Particle {
@@ -179,86 +194,30 @@ private struct FloatingCardsView: View {
     @State private var particles: [Particle] = []
     @State private var lastSpawnPos: CGPoint? = nil
 
+    private var cardWidth: CGFloat { min(64, max(42, size.width * 0.075)) }
+
     var body: some View {
-        let cardWidth: CGFloat = min(64, max(42, size.width * 0.075))
         TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
             ZStack {
                 ForEach(Array(specs.enumerated()), id: \.offset) { index, spec in
-                    let floatY = sin(t * 0.9 + spec.phase) * 9
-                    let floatRot = sin(t * 0.6 + spec.phase) * 4
-                    let drag = dragOffsets[index] ?? .zero
+                    let pos = index < positions.count
+                        ? positions[index]
+                        : CGPoint(x: size.width * spec.x,
+                                  y: size.height * spec.y)
+                    let rot = index < rotations.count
+                        ? rotations[index] : spec.rot
                     CardFaceView(rankText: spec.rank, suitText: spec.suit,
                                  isRed: spec.red, joker: spec.joker,
                                  width: cardWidth,
                                  selected: dragging == index)
-                        .rotationEffect(.degrees(spec.rot + floatRot))
+                        .rotationEffect(.degrees(rot))
                         .scaleEffect(dragging == index ? 1.14 : 1.0)
-                        .position(x: size.width * spec.x + drag.width,
-                                  y: size.height * spec.y + floatY + drag.height)
-                        .gesture(
-                            DragGesture()
-                                .onChanged { value in
-                                    dragging = index
-                                    dragOffsets[index] = value.translation
-                                    // 沿拖动轨迹生成金色粒子（移动≥6pt 一批，防过密）
-                                    let center = CGPoint(
-                                        x: size.width * spec.x
-                                            + value.translation.width,
-                                        y: size.height * spec.y + floatY
-                                            + value.translation.height)
-                                    let now = Date()
-                                        .timeIntervalSinceReferenceDate
-                                    let movedEnough: Bool = {
-                                        guard let last = lastSpawnPos
-                                        else { return true }
-                                        let dx = center.x - last.x
-                                        let dy = center.y - last.y
-                                        return dx * dx + dy * dy >= 36
-                                    }()
-                                    if movedEnough {
-                                        lastSpawnPos = center
-                                        particles.removeAll {
-                                            now - $0.birth > $0.life
-                                        }
-                                        for _ in 0..<3 {
-                                            particles.append(Particle(
-                                                pos: CGPoint(
-                                                    x: center.x + CGFloat
-                                                        .random(in: -0.36...0.36)
-                                                        * cardWidth,
-                                                    y: center.y + CGFloat
-                                                        .random(in: -0.36...0.36)
-                                                        * cardWidth),
-                                                vel: CGVector(
-                                                    dx: CGFloat
-                                                        .random(in: -14...14),
-                                                    dy: CGFloat
-                                                        .random(in: -26...2)),
-                                                birth: now,
-                                                life: Double
-                                                    .random(in: 0.65...1.1),
-                                                radius: CGFloat
-                                                    .random(in: 1.8...4.2)))
-                                        }
-                                        if particles.count > 240 {
-                                            particles.removeFirst(
-                                                particles.count - 240)
-                                        }
-                                    }
-                                }
-                                .onEnded { _ in
-                                    dragging = nil
-                                    lastSpawnPos = nil
-                                    withAnimation(.spring(response: 0.55,
-                                                          dampingFraction: 0.72)) {
-                                        dragOffsets[index] = .zero
-                                    }
-                                })
+                        .position(pos)
+                        .zIndex(dragging == index ? 10 : Double(index))
+                        .gesture(dragGesture(index: index))
                 }
 
-                // 金色粒子层：最上层绘制、不拦截触摸，
-                // 松手后按寿命自然淡出
+                // 金色粒子层：最上层绘制、不拦截触摸，松手后自然淡出
                 Canvas { context, _ in
                     let now = timeline.date.timeIntervalSinceReferenceDate
                     for particle in particles {
@@ -291,6 +250,225 @@ private struct FloatingCardsView: View {
                 }
                 .allowsHitTesting(false)
             }
+            .onChange(of: timeline.date) { _, now in
+                step(now: now)
+            }
         }
+    }
+
+    // MARK: - 拖动
+
+    private func dragGesture(index: Int) -> some Gesture {
+        DragGesture()
+            .onChanged { value in
+                ensureInitialized()
+                guard index < positions.count else { return }
+                if dragging != index {
+                    dragging = index
+                    dragStartPos = positions[index]
+                    dragVelocity = .zero
+                    lastDragPos = positions[index]
+                    lastDragTime = Date()
+                }
+                let center = CGPoint(
+                    x: dragStartPos.x + value.translation.width,
+                    y: dragStartPos.y + value.translation.height)
+                // 记录拖动速度，松手后以此速度继续飘
+                let now = Date()
+                let dt = now.timeIntervalSince(lastDragTime)
+                if dt > 0.008 {
+                    let vx = (center.x - lastDragPos.x) / CGFloat(dt)
+                    let vy = (center.y - lastDragPos.y) / CGFloat(dt)
+                    dragVelocity = CGVector(
+                        dx: dragVelocity.dx * 0.55 + vx * 0.45,
+                        dy: dragVelocity.dy * 0.55 + vy * 0.45)
+                    lastDragPos = center
+                    lastDragTime = now
+                }
+                positions[index] = center
+                spawnParticles(at: center)
+            }
+            .onEnded { _ in
+                // 松手不回原位：从当前位置继续随意飘，
+                // 速度取拖动速度（钳制上限，太慢则随机给一个方向）
+                if index < velocities.count {
+                    var v = dragVelocity
+                    let speed = hypot(v.dx, v.dy)
+                    if speed > 240 {
+                        v = CGVector(dx: v.dx / speed * 240,
+                                     dy: v.dy / speed * 240)
+                    } else if speed < 26 {
+                        let angle = Double.random(in: 0..<(2 * Double.pi))
+                        let s = CGFloat.random(in: 32...50)
+                        v = CGVector(dx: CGFloat(cos(angle)) * s,
+                                     dy: CGFloat(sin(angle)) * s)
+                    }
+                    velocities[index] = v
+                    if index < targetSpeeds.count {
+                        targetSpeeds[index] = CGFloat.random(in: 30...52)
+                    }
+                }
+                dragging = nil
+                lastSpawnPos = nil
+            }
+    }
+
+    private func spawnParticles(at center: CGPoint) {
+        let now = Date().timeIntervalSinceReferenceDate
+        if let last = lastSpawnPos {
+            let dx = center.x - last.x
+            let dy = center.y - last.y
+            if dx * dx + dy * dy < 36 { return }
+        }
+        lastSpawnPos = center
+        particles.removeAll { now - $0.birth > $0.life }
+        for _ in 0..<3 {
+            particles.append(Particle(
+                pos: CGPoint(
+                    x: center.x + CGFloat.random(in: -0.36...0.36) * cardWidth,
+                    y: center.y + CGFloat.random(in: -0.36...0.36) * cardWidth),
+                vel: CGVector(dx: CGFloat.random(in: -14...14),
+                              dy: CGFloat.random(in: -26...2)),
+                birth: now,
+                life: Double.random(in: 0.65...1.1),
+                radius: CGFloat.random(in: 1.8...4.2)))
+        }
+        if particles.count > 240 {
+            particles.removeFirst(particles.count - 240)
+        }
+    }
+
+    // MARK: - 无规则漂浮物理（逐帧，120Hz）
+
+    private func ensureInitialized() {
+        guard size.width > 10, size.height > 10 else { return }
+        if positions.count != specs.count {
+            positions = specs.map {
+                CGPoint(x: size.width * $0.x, y: size.height * $0.y)
+            }
+            velocities = specs.map { _ in randomVelocity() }
+            rotations = specs.map { $0.rot }
+            rotVels = specs.map { _ in Double.random(in: -9...9) }
+            targetSpeeds = specs.map { _ in CGFloat.random(in: 30...52) }
+            lastSize = size
+        } else if abs(size.width - lastSize.width) > 1
+                    || abs(size.height - lastSize.height) > 1 {
+            // 旋转/尺寸变化：位置按比例缩放后钳制回界内
+            let sx = lastSize.width > 0 ? size.width / lastSize.width : 1
+            let sy = lastSize.height > 0 ? size.height / lastSize.height : 1
+            positions = positions.map {
+                clamped(CGPoint(x: $0.x * sx, y: $0.y * sy))
+            }
+            lastSize = size
+        }
+    }
+
+    private func randomVelocity() -> CGVector {
+        let angle = Double.random(in: 0..<(2 * Double.pi))
+        let speed = CGFloat.random(in: 30...52)
+        return CGVector(dx: CGFloat(cos(angle)) * speed,
+                        dy: CGFloat(sin(angle)) * speed)
+    }
+
+    private func clamped(_ pos: CGPoint) -> CGPoint {
+        let margin = cardWidth * 0.72
+        return CGPoint(
+            x: min(max(pos.x, margin), max(margin, size.width - margin)),
+            y: min(max(pos.y, margin), max(margin, size.height - margin)))
+    }
+
+    private func step(now: Date) {
+        ensureInitialized()
+        guard positions.count == specs.count else { return }
+        let dt: CGFloat
+        if let last = lastTick {
+            dt = min(max(CGFloat(now.timeIntervalSince(last)), 0), 0.05)
+        } else {
+            dt = 0
+        }
+        lastTick = now
+        guard dt > 0 else { return }
+
+        var pos = positions
+        var vel = velocities
+        var rot = rotations
+        var rotVel = rotVels
+        var targets = targetSpeeds
+        let margin = cardWidth * 0.72
+        // 中央标题/按钮区（柔和排斥，避免长久遮挡）
+        let zone = CGRect(x: size.width * 0.20, y: size.height * 0.24,
+                          width: size.width * 0.60,
+                          height: size.height * 0.56)
+        let zoneCenter = CGPoint(x: zone.midX, y: zone.midY)
+
+        for i in 0..<specs.count where dragging != i {
+            var v = vel[i]
+            var p = pos[i]
+
+            // 随机游走转向：方向持续小幅随机变化，偶尔明显改向/变速
+            let turn = Double.random(in: -1...1) * 1.9 * Double(dt)
+            let cosT = CGFloat(cos(turn))
+            let sinT = CGFloat(sin(turn))
+            v = CGVector(dx: v.dx * cosT - v.dy * sinT,
+                         dy: v.dx * sinT + v.dy * cosT)
+            if Double.random(in: 0..<1) < Double(dt) * 0.22 {
+                targets[i] = CGFloat.random(in: 30...52)
+            }
+            // 速度向各自目标速度靠拢（每张牌快慢不同）
+            let speed = hypot(v.dx, v.dy)
+            if speed > 0.01 {
+                let newSpeed = speed + (targets[i] - speed) * min(1, dt * 0.8)
+                v = CGVector(dx: v.dx / speed * newSpeed,
+                             dy: v.dy / speed * newSpeed)
+            } else {
+                v = randomVelocity()
+            }
+
+            // 中央区柔和排斥：飘进去会被慢慢推开，不长久遮挡标题按钮
+            if zone.contains(p) {
+                var away = CGVector(dx: p.x - zoneCenter.x,
+                                    dy: p.y - zoneCenter.y)
+                let len = max(hypot(away.dx, away.dy), 1)
+                away = CGVector(dx: away.dx / len, dy: away.dy / len)
+                v.dx += away.dx * 95 * dt
+                v.dy += away.dy * 95 * dt
+            }
+
+            // 边界柔和转向：接近边缘提前转向，硬钳制不飞出屏幕
+            let soft: CGFloat = 56
+            if p.x < margin + soft { v.dx += (margin + soft - p.x) * 2.6 * dt }
+            if p.x > size.width - margin - soft {
+                v.dx -= (p.x - (size.width - margin - soft)) * 2.6 * dt
+            }
+            if p.y < margin + soft { v.dy += (margin + soft - p.y) * 2.6 * dt }
+            if p.y > size.height - margin - soft {
+                v.dy -= (p.y - (size.height - margin - soft)) * 2.6 * dt
+            }
+
+            p = CGPoint(x: p.x + v.dx * dt, y: p.y + v.dy * dt)
+            if p.x < margin { p.x = margin; v.dx = abs(v.dx) * 0.85 }
+            if p.x > size.width - margin {
+                p.x = size.width - margin; v.dx = -abs(v.dx) * 0.85
+            }
+            if p.y < margin { p.y = margin; v.dy = abs(v.dy) * 0.85 }
+            if p.y > size.height - margin {
+                p.y = size.height - margin; v.dy = -abs(v.dy) * 0.85
+            }
+            pos[i] = p
+            vel[i] = v
+
+            // 旋转随机摆动：角速度随机游走，转角软限位不翻跟头
+            rotVel[i] += Double.random(in: -1...1) * 26 * Double(dt)
+            rotVel[i] += (-rot[i] * 0.55) * Double(dt)
+            rotVel[i] = min(max(rotVel[i], -16), 16)
+            rot[i] += rotVel[i] * Double(dt)
+            rot[i] = min(max(rot[i], -26), 26)
+        }
+
+        positions = pos
+        velocities = vel
+        rotations = rot
+        rotVels = rotVel
+        targetSpeeds = targets
     }
 }
