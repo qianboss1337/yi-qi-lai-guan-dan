@@ -130,7 +130,6 @@ struct TableView: View {
                                 origin: fxOrigin(seat: fx.seat, w: w, h: h,
                                                  handTop: handTop))
                         .frame(width: w, height: h)
-            .offset(x: shakeOffset)
                         .position(x: w / 2, y: h / 2)
                         .allowsHitTesting(false)
                 }
@@ -165,6 +164,7 @@ struct TableView: View {
                 }
             }
             .frame(width: w, height: h)
+            .offset(x: shakeOffset)
             // 不给 phase 切换加整桌隐式动画（v2.0.11）：以前 0.35 秒
             // 动画会让结束帧整桌参与动画插值，加重切换 hitch；
             // 发牌层本身已是完整过渡，手牌/按钮直接显形即可。
@@ -413,30 +413,58 @@ struct TableView: View {
         }
     }
 
+    /// 倒计时（v2.0.15 重设计）：深蓝底金边圆环，圆环进度随
+    /// 15 秒缩短，中央数字 + 小闹钟图标；剩余 ≤5 秒圆环变红
+    /// 并随秒数轻微脉冲。四人统一大小，位置在当前玩家面前居中。
+    /// 圆环用 trim + 线性动画，数字每秒更新一次，不逐帧重建整桌。
     private var clockView: some View {
         let urgent = vm.countdown <= 5
-        let size: CGFloat = 46 * scaleFactor
+        let size: CGFloat = 52 * scaleFactor
+        let fraction = CGFloat(max(0, min(15, vm.countdown))) / 15.0
         return ZStack {
             Circle()
-                .fill(LinearGradient(colors: [Color.white,
-                                              Color(red: 0.94, green: 0.92, blue: 0.86)],
-                                     startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(
+                    colors: [Theme.navyLight, Theme.navyDeep],
+                    startPoint: .top, endPoint: .bottom))
             Circle()
-                .strokeBorder(urgent ? Color.red : Theme.goldDark,
-                              lineWidth: max(2.5, 3.5 * scaleFactor))
-            VStack(spacing: -2) {
+                .strokeBorder(Theme.gold.opacity(0.35),
+                              lineWidth: max(1.2, 1.6 * scaleFactor))
+            // 进度圆环底轨
+            Circle()
+                .stroke(Theme.gold.opacity(0.22),
+                        style: StrokeStyle(lineWidth: max(3, 4 * scaleFactor),
+                                           lineCap: .round))
+                .padding(max(2.5, 3.5 * scaleFactor))
+            // 进度圆环：从顶部顺时针随倒计时缩短
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(urgent
+                            ? AnyShapeStyle(Color.red)
+                            : AnyShapeStyle(Theme.goldGradient),
+                        style: StrokeStyle(lineWidth: max(3, 4 * scaleFactor),
+                                           lineCap: .round))
+                .padding(max(2.5, 3.5 * scaleFactor))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 1.0), value: vm.countdown)
+            VStack(spacing: -3) {
                 Image(systemName: "alarm.fill")
-                    .font(.system(size: 11 * scaleFactor, weight: .bold))
-                    .foregroundStyle(urgent ? Color.red : Theme.goldDark)
+                    .font(.system(size: 10 * scaleFactor, weight: .bold))
+                    .foregroundStyle(urgent ? Color.red : Theme.gold)
                 Text("\(max(0, vm.countdown))")
-                    .font(.system(size: 19 * scaleFactor, weight: .black, design: .rounded))
+                    .font(.system(size: 20 * scaleFactor, weight: .black,
+                                  design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(urgent ? Color.red : Theme.cardBlack)
+                    .foregroundStyle(urgent
+                        ? Color(red: 1.0, green: 0.45, blue: 0.42)
+                        : Theme.cream)
             }
         }
         .frame(width: size, height: size)
-        .shadow(color: urgent ? Color.red.opacity(0.55) : .black.opacity(0.4),
-                radius: 6, y: 2)
+        .shadow(color: urgent ? Color.red.opacity(0.65)
+                              : Theme.gold.opacity(0.45),
+                radius: urgent ? 10 : 7, y: 2)
+        .scaleEffect(urgent && vm.countdown % 2 == 0 ? 1.09 : 1.0)
+        .animation(.easeInOut(duration: 0.45), value: vm.countdown)
         .allowsHitTesting(false)
     }
 
@@ -838,11 +866,14 @@ struct TableView: View {
     /// 首出标记位置：首出玩家出牌区居中。
     private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
                                    handTop: CGFloat) -> CGPoint {
+        // 锚定首出玩家面前的空位（v2.0.15 按截图调整）：不与花色/
+        // 托管按钮、消息气泡、倒计时、徽章重叠。玩家首出时放在
+        // 自己徽章右侧、手牌上方中央偏左的空位。
         switch seat {
-        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
-        case 2: return CGPoint(x: w / 2, y: h * 0.31)
-        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 - 128, y: handTop - 66)
+        case 1: return CGPoint(x: w * 0.38, y: h * 0.38 + 70)
+        case 2: return CGPoint(x: w / 2 + 132, y: 82)
+        case 3: return CGPoint(x: w * 0.62, y: h * 0.38 + 70)
+        default: return CGPoint(x: 196, y: handTop - 34)
         }
     }
 

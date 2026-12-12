@@ -402,11 +402,14 @@ final class DealCanvasView: UIView {
 
     private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
                                    handTop: CGFloat) -> CGPoint {
+        // 锚定首出玩家面前的空位（v2.0.15 按截图调整）：不与花色/
+        // 托管按钮、消息气泡、倒计时、徽章重叠。玩家首出时放在
+        // 自己徽章右侧、手牌上方中央偏左的空位。
         switch seat {
-        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
-        case 2: return CGPoint(x: w / 2, y: h * 0.31)
-        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 - 128, y: handTop - 66)
+        case 1: return CGPoint(x: w * 0.38, y: h * 0.38 + 70)
+        case 2: return CGPoint(x: w / 2 + 132, y: 82)
+        case 3: return CGPoint(x: w * 0.62, y: h * 0.38 + 70)
+        default: return CGPoint(x: 196, y: handTop - 34)
         }
     }
 
