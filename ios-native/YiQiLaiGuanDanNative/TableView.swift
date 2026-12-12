@@ -735,10 +735,22 @@ struct TableView: View {
     /// 理牌列式都生效，点数仍可辨认），手牌中央显示大字
     /// 「取消托管」（白字橙色描边），点击大字或手牌区域任意处
     /// 取消托管恢复正常亮度；底部栏按钮同步显示「托管中」。
+    /// 己方出完后观看对家剩余手牌（v2.0.34 Hayden 澄清）：
+    /// 己方已出完、对家还没出完且对局进行中时，底部改显
+    /// 对家手牌发暗+金色大字「对家的牌」；对家先出完、
+    /// 己方继续打时不显示。
+    private var viewingPartnerHand: Bool {
+        vm.phase == .playing && vm.finished.contains(0)
+            && !vm.finished.contains(2)
+            && vm.hands.count > 2 && !vm.hands[2].isEmpty
+    }
+
     private func handArea(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
         ZStack {
             Group {
-                if vm.grouped {
+                if viewingPartnerHand {
+                    partnerHand(width: width, cardW: cardW, handH: handH)
+                } else if vm.grouped {
                     groupedHand(width: width, cardW: cardW, handH: handH)
                 } else {
                     normalHand(width: width, cardW: cardW, handH: handH)
@@ -747,13 +759,36 @@ struct TableView: View {
             // 托管或无牌可管阶段手牌发暗变灰（v2.0.34 Hayden
             // 追加：显示「当前没有大过上家的牌」期间同托管效果，
             // 过牌后 noBeat 清除自动恢复正常）
-            .saturation(vm.trustee || vm.noBeat ? 0.22 : 1.0)
-            .brightness(vm.trustee || vm.noBeat ? -0.20 : 0)
-            .contrast(vm.trustee || vm.noBeat ? 0.92 : 1.0)
+            .saturation(vm.trustee || vm.noBeat || viewingPartnerHand ? 0.22 : 1.0)
+            .brightness(vm.trustee || vm.noBeat || viewingPartnerHand ? -0.20 : 0)
+            .contrast(vm.trustee || vm.noBeat || viewingPartnerHand ? 0.92 : 1.0)
             .animation(.easeInOut(duration: 0.3), value: vm.trustee)
             .animation(.easeInOut(duration: 0.3), value: vm.noBeat)
 
-            if vm.trustee {
+            if viewingPartnerHand {
+                // 对家牌金色大字（透明无卡片，投影描边醒目）
+                Text("对家的牌")
+                    .font(.system(size: 34, weight: .heavy,
+                                  design: .rounded))
+                    .foregroundStyle(Theme.goldGradient)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: 1.8, y: 1.8)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: -1.8, y: 1.8)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: 1.8, y: -1.8)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: -1.8, y: -1.8)
+                    .shadow(color: .black.opacity(0.65),
+                            radius: 6, y: 3)
+                    .allowsHitTesting(false)
+                    .transition(.opacity
+                        .combined(with: .scale(scale: 0.92)))
+            } else if vm.trustee {
                 // 压暗层 + 点击取消：覆盖整个手牌区，托管时
                 // 手牌手势本就禁用，点任意处取消托管
                 Color.black.opacity(0.16)
@@ -799,6 +834,30 @@ struct TableView: View {
             }
         }
         .animation(.easeInOut(duration: 0.3), value: vm.trustee)
+    }
+
+    /// 对家剩余手牌（只读观看，实时随对家出牌减少）。
+    private func partnerHand(width: CGFloat, cardW: CGFloat,
+                             handH: CGFloat) -> some View {
+        let hand = Rules.sortedHand(vm.hands[2], level: vm.roundLevel)
+        let n = hand.count
+        let avail = width - 24
+        let step: CGFloat = n > 1
+            ? min(cardW * 0.64, (avail - cardW) / CGFloat(n - 1))
+            : 0
+        let totalW = cardW + CGFloat(max(0, n - 1)) * step
+        let startX = (width - totalW) / 2
+        return ZStack {
+            ForEach(Array(hand.enumerated()), id: \.offset) { index, card in
+                CardView(card: card, width: cardW, selected: false,
+                         levelRank: vm.roundLevel)
+                    .equatable()
+                    .position(x: startX + CGFloat(index) * step + cardW / 2,
+                              y: handH - 6 - cardW * 0.71)
+            }
+        }
+        .allowsHitTesting(false)
+        .animation(.easeInOut(duration: 0.3), value: n)
     }
 
     private func normalHand(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
