@@ -66,19 +66,19 @@ struct PlayRecord: Identifiable {
 // MARK: - 设置
 
 final class AppSettings: ObservableObject {
-    @Published var bgm: Bool { didSet { save(); SoundManager.shared.setBGM(bgm) } }
-    @Published var sfx: Bool { didSet { save() } }
-    @Published var vib: Bool { didSet { save() } }
-    @Published var fps: Bool { didSet { save() } }
+    @Published var bgm: Bool { didSet { save(bgm, Key.bgm); SoundManager.shared.setBGM(bgm) } }
+    @Published var sfx: Bool { didSet { save(sfx, Key.sfx) } }
+    @Published var vib: Bool { didSet { save(vib, Key.vib) } }
+    @Published var fps: Bool { didSet { save(fps, Key.fps) } }
     @Published var scale: Double {  // 70...130
         didSet {
             if scale < 70 { scale = 70 }
             if scale > 130 { scale = 130 }
-            save()
+            save(scale, Key.scale)
         }
     }
     /// 牌桌背景选项 id（v2.0.26）：默认方桌1深蓝金边，设置中可切换并记住
-    @Published var tableBg: String { didSet { save() } }
+    @Published var tableBg: String { didSet { save(tableBg, Key.tableBg) } }
 
     private enum Key {
         static let bgm = "settings.bgm"
@@ -102,14 +102,10 @@ final class AppSettings: ObservableObject {
         tableBg = TableBackgroundOption.option(for: bg).id
     }
 
-    private func save() {
-        let d = UserDefaults.standard
-        d.set(bgm, forKey: Key.bgm)
-        d.set(sfx, forKey: Key.sfx)
-        d.set(vib, forKey: Key.vib)
-        d.set(fps, forKey: Key.fps)
-        d.set(scale, forKey: Key.scale)
-        d.set(tableBg, forKey: Key.tableBg)
+    /// 只写变更的那一项（v2.0.37 清理：此前每次变更全量写 6 项，
+    /// 拖大小滑杆时每步都全写一遍）。
+    private func save<T>(_ value: T, _ key: String) {
+        UserDefaults.standard.set(value, forKey: key)
     }
 }
 

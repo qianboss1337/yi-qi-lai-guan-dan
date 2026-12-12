@@ -88,7 +88,7 @@ struct SettingsView: View {
 
                     tableBgSection(landscape: landscape)
 
-                    Text("滑杆同时缩放出牌按钮排和四位玩家的倒计时闹钟，按钮排可拖动并记住位置。")
+                    Text("滑杆同时缩放出牌操作组和四位玩家的倒计时闹钟，操作组固定居中、己方回合才显示。")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.cream.opacity(0.65))
                         .multilineTextAlignment(.center)

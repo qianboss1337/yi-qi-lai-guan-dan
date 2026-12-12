@@ -146,11 +146,6 @@ final class SoundManager: NSObject {
                  volume: 0.26, wave: .sine)
     }
 
-    func dealTick() {
-        guard sfxOn else { return }
-        playNoise(duration: 0.05, volume: 0.22, lowpass: 0.5)
-    }
-
     // 发牌专用音效：预合成缓存，快速连发时不反复生成 WAV。
     // 嗖（牌飞出）+ 啪（落桌轻响），音量克制，遵守音效开关。
     private var dealWhooshPlayers: [AVAudioPlayer] = []
@@ -222,11 +217,12 @@ final class SoundManager: NSObject {
                        volume: volume)
     }
 
+    private let hapticGen = UIImpactFeedbackGenerator(style: .light)
+
     func haptic() {
         guard vibOn else { return }
-        let gen = UIImpactFeedbackGenerator(style: .light)
-        gen.prepare()
-        gen.impactOccurred()
+        hapticGen.prepare()
+        hapticGen.impactOccurred()
     }
 
     // MARK: - 人物语音（排队串行）

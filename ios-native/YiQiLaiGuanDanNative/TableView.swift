@@ -919,7 +919,7 @@ struct TableView: View {
     /// 对家剩余手牌（只读观看，实时随对家出牌减少）。
     private func partnerHand(width: CGFloat, cardW: CGFloat,
                              handH: CGFloat) -> some View {
-        let hand = Rules.sortedHand(vm.hands[2], level: vm.roundLevel)
+        let hand = vm.hands[2]  // hands 始终保持 sortedHand 顺序（发牌/进贡时排序、出牌只过滤），不再每帧重排
         let n = hand.count
         let avail = width - 24
         let step: CGFloat = n > 1
