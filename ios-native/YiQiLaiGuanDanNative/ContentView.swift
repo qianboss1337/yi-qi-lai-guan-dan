@@ -138,6 +138,13 @@ final class FPSMeter: NSObject, ObservableObject {
             lastTime = 0
             let displayLink = CADisplayLink(target: self,
                                             selector: #selector(tick(_:)))
+            // 解锁 ProMotion 120Hz：帧率计本身按最高刷新率采样，
+            // FPS 显示可达 120（配合 Info.plist 的
+            // CADisableMinimumFrameDurationOnPhone）
+            if #available(iOS 15.0, *) {
+                displayLink.preferredFrameRateRange = CAFrameRateRange(
+                    minimum: 60, maximum: 120, preferred: 120)
+            }
             displayLink.add(to: .main, forMode: .common)
             link = displayLink
         } else {

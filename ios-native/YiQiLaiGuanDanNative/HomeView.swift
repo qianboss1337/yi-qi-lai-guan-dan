@@ -181,7 +181,7 @@ private struct FloatingCardsView: View {
 
     var body: some View {
         let cardWidth: CGFloat = min(64, max(42, size.width * 0.075))
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
+        TimelineView(.animation) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             ZStack {
                 ForEach(Array(specs.enumerated()), id: \.offset) { index, spec in

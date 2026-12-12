@@ -662,7 +662,7 @@ struct TableView: View {
     // MARK: - 阶段面板
 
     private func dealingOverlay(w: CGFloat, h: CGFloat) -> some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             let cycle = t.truncatingRemainder(dividingBy: 1.2) / 1.2
             ZStack {
