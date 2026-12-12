@@ -190,8 +190,9 @@ struct TableView: View {
                                    value: showAction)
                         .zIndex(70)
 
-                    // 无牌可管提示（v2.0.34 按天天爱掼蛋截图定版）：
-                    // 无弹窗卡片，手牌上方中央透明金色描边大字；
+                    // 无牌可管提示（v2.0.35 Hayden 纠正：金字叠在
+                    // 手牌牌面中央，见 handArea 内 noBeat 分支）；
+                    // 无弹窗卡片，透明金色描边大字；
                     // 点击空白处立即过牌（透明层在底栏/操作组/
                     // 顶部按钮之下，不挡托管、设置与「不出」按钮），
                     // 不点则 15 秒回合倒计时走完自动不出。
@@ -202,11 +203,6 @@ struct TableView: View {
                             .position(x: w / 2, y: h / 2)
                             .onTapGesture { vm.noBeatPassNow() }
                             .zIndex(58)
-                        noBeatHintText
-                            .position(x: w / 2, y: handTop + 2)
-                            .zIndex(75)
-                            .transition(.opacity
-                                .combined(with: .scale(scale: 0.92)))
                     }
                 }
 
@@ -603,9 +599,15 @@ struct TableView: View {
     /// 大小，样式深蓝金边圆环、最后 5 秒变红不变。
     private func clockPosition(w: CGFloat, h: CGFloat, handTop: CGFloat) -> CGPoint {
         switch vm.currentSeat {
-        case 1: return CGPoint(x: 154, y: h * 0.34 + 4)
-        case 2: return CGPoint(x: w / 2 - 92, y: 34)
-        case 3: return CGPoint(x: w - 154, y: h * 0.34 + 4)
+        // v2.0.35 校准：思考小点会把徽章撑宽约 32pt，
+        // 旧锚点（左右家徽章内侧同行 x=154）圆环压住头像
+        // 徽章。左右家改到徽章正下方（徽章半高约 29 +
+        // 圆环半径最大 34，中心距 68 留间隙），与名次徽章
+        // （头像上方）、气泡（徽章上方）、出牌区（内侧）
+        // 都不重叠；对家左移至徽章左侧留足间隙。
+        case 1: return CGPoint(x: 68, y: h * 0.34 + 68)
+        case 2: return CGPoint(x: w / 2 - 136, y: 34)
+        case 3: return CGPoint(x: w - 68, y: h * 0.34 + 68)
         default: return CGPoint(x: w / 2 - 96, y: handTop - 62)
         }
     }
@@ -830,6 +832,18 @@ struct TableView: View {
                     .shadow(color: .black.opacity(0.65),
                             radius: 6, y: 3)
                     .allowsHitTesting(false)
+                    .position(x: width / 2,
+                              y: handH - 6 - cardW * 0.71)
+                    .transition(.opacity
+                        .combined(with: .scale(scale: 0.92)))
+            } else if vm.noBeat && !vm.trustee {
+                // 无牌可管金字叠在手牌牌面中央（v2.0.35）：
+                // 横排/理牌列式底牌中心同为 handH-6-cardW*0.71，
+                // 字居中压在发暗的牌面上，醒目可读；不拦截点击，
+                // 点击空白过牌由外层透明层处理。
+                noBeatHintText
+                    .position(x: width / 2,
+                              y: handH - 6 - cardW * 0.71)
                     .transition(.opacity
                         .combined(with: .scale(scale: 0.92)))
             } else if vm.trustee {
@@ -873,6 +887,8 @@ struct TableView: View {
                         SoundManager.shared.click()
                         vm.setTrustee(false)
                     }
+                    .position(x: width / 2,
+                              y: handH - 6 - cardW * 0.71)
                     .transition(.opacity
                         .combined(with: .scale(scale: 0.9)))
             }
