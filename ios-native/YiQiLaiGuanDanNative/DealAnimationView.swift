@@ -84,11 +84,8 @@ final class DealCanvasView: UIView {
                        cardW: CGFloat, handTop: CGFloat, handH: CGFloat) {
         let deck = CGPoint(x: w / 2, y: h * 0.40)
 
-        // 压暗层
-        let dim = CALayer()
-        dim.frame = CGRect(x: 0, y: 0, width: w, height: h)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(0.10).cgColor
-        layer.addSublayer(dim)
+        // v2.0.24：去掉发牌压暗层——黑压暗加重牌边缘对比，
+        // 是「黑边」观感来源之一，牌桌本色即可。
 
         // 三家落摞（在飞牌之下）
         for seat in 1...3 {
@@ -434,6 +431,11 @@ final class DealCanvasView: UIView {
         let l = CALayer()
         l.contents = image.cgImage
         l.contentsScale = image.scale
+        l.isOpaque = false
+        l.backgroundColor = UIColor.clear.cgColor
+        l.minificationFilter = .linear
+        l.magnificationFilter = .linear
+        l.allowsEdgeAntialiasing = true
         l.bounds = CGRect(origin: .zero, size: image.size)
         return l
     }
@@ -707,14 +709,30 @@ enum CardImageCache {
         let corner = max(3, width * 0.12)
         let image = renderer(size: CGSize(width: width, height: height))
             .image { ctx in
-                // v2.0.23 修黑边：同牌面，牌形内缩 1pt、外圈改金边，
-                // 不再是顶满图片边缘的黑色描边
+                // v2.0.24 真正的黑边来源（放大截图确认）：旧牌背
+                // 深蓝渐变到近黑（navyDeep 0.02/0.05/0.12），
+                // 内金框又离边缘 9% 宽，中间一圈厚厚的近黑带，
+                // 飞行旋转时就是一圈黑框。改经典牌背：白边框 +
+                // 亮宝蓝面板 + 金框贴近边缘，无任何近黑区域。
                 let rect = CGRect(x: 1, y: 1, width: width - 2,
                                   height: height - 2)
                 let path = UIBezierPath(roundedRect: rect, cornerRadius: corner)
                 ctx.cgContext.saveGState()
                 path.addClip()
-                let colors = [navyLight.cgColor, navyDeep.cgColor] as CFArray
+                // 白边框底
+                UIColor(red: 0.98, green: 0.96, blue: 0.90, alpha: 1).setFill()
+                path.fill()
+                // 亮宝蓝面板（内缩 7%）
+                let panel = rect.insetBy(dx: width * 0.07, dy: width * 0.07)
+                let panelPath = UIBezierPath(
+                    roundedRect: panel,
+                    cornerRadius: max(2, width * 0.08))
+                ctx.cgContext.saveGState()
+                panelPath.addClip()
+                let colors = [UIColor(red: 0.18, green: 0.36, blue: 0.68,
+                                      alpha: 1).cgColor,
+                              UIColor(red: 0.10, green: 0.22, blue: 0.50,
+                                      alpha: 1).cgColor] as CFArray
                 if let gradient = CGGradient(
                     colorsSpace: CGColorSpaceCreateDeviceRGB(),
                     colors: colors, locations: [0, 1]) {
@@ -722,21 +740,20 @@ enum CardImageCache {
                         gradient, start: .zero,
                         end: CGPoint(x: width, y: height), options: [])
                 }
-                let inner = UIBezierPath(
-                    roundedRect: rect.insetBy(dx: width * 0.09,
-                                              dy: width * 0.09),
-                    cornerRadius: max(2, width * 0.09))
-                gold.withAlphaComponent(0.85).setStroke()
-                inner.lineWidth = 1.1
-                inner.stroke()
+                ctx.cgContext.restoreGState()
+                // 面板金框
+                gold.setStroke()
+                panelPath.lineWidth = 1.2
+                panelPath.stroke()
                 let font = UIFont.systemFont(ofSize: width * 0.34)
                 let size = textSize("◆", font: font)
-                drawText("◆", font: font, color: gold.withAlphaComponent(0.9),
+                drawText("◆", font: font, color: goldLight,
                          at: CGPoint(x: (width - size.width) / 2,
                                      y: (height - size.height) / 2))
                 ctx.cgContext.restoreGState()
-                gold.withAlphaComponent(0.55).setStroke()
-                path.lineWidth = 0.8
+                // 外圈亮金描边整条落在图片内
+                gold.setStroke()
+                path.lineWidth = 1.4
                 path.stroke()
             }
         store(key, image)

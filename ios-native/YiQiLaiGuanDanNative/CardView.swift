@@ -220,7 +220,9 @@ struct CardView: View, Equatable {
     }
 }
 
-/// 牌背：深蓝底金边菱形纹。
+/// 牌背（v2.0.24）：经典白边框 + 亮宝蓝面板 + 金框。
+/// 旧版深蓝渐变到近黑、内金框离边缘远，中间一圈近黑带
+/// 被 Hayden 看成黑边；与发牌预渲染牌背同规格。
 struct CardBackView: View, Equatable {
     var width: CGFloat = 34
     var flat: Bool = false
@@ -229,23 +231,25 @@ struct CardBackView: View, Equatable {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: max(3, width * 0.12))
-                .fill(flat ? AnyShapeStyle(Theme.navy)
-                           : AnyShapeStyle(LinearGradient(
-                                colors: [Theme.navyLight, Theme.navyDeep],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing)))
-            RoundedRectangle(cornerRadius: max(2, width * 0.09))
-                .strokeBorder(Theme.gold.opacity(0.85), lineWidth: 1.1)
-                .padding(width * 0.09)
+                .fill(Color(red: 0.98, green: 0.96, blue: 0.90))
+            RoundedRectangle(cornerRadius: max(2, width * 0.08))
+                .fill(LinearGradient(
+                    colors: [Color(red: 0.18, green: 0.36, blue: 0.68),
+                             Color(red: 0.10, green: 0.22, blue: 0.50)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(
+                    RoundedRectangle(cornerRadius: max(2, width * 0.08))
+                        .strokeBorder(Theme.gold, lineWidth: 1.2))
+                .padding(width * 0.07)
             Image(systemName: "diamond.fill")
                 .font(.system(size: width * 0.34))
-                .foregroundStyle(Theme.gold.opacity(0.9))
+                .foregroundStyle(Theme.goldLight)
         }
         .frame(width: width, height: height)
         .overlay(
             RoundedRectangle(cornerRadius: max(3, width * 0.12))
-                .strokeBorder(Theme.gold.opacity(0.55), lineWidth: 0.8))
-        .shadow(color: flat ? .clear : Theme.navyDeep.opacity(0.35),
+                .strokeBorder(Theme.gold, lineWidth: 1.4))
+        .shadow(color: flat ? .clear : Theme.navy.opacity(0.30),
                 radius: flat ? 0 : 2.5, y: flat ? 0 : 1.5)
     }
 }
