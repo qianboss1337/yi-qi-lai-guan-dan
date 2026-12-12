@@ -109,6 +109,11 @@ final class AppSettings: ObservableObject {
 
 // MARK: - 游戏状态
 
+/// 发牌计数（独立观察对象，见 GameViewModel.dealCounter）。
+final class DealCounter: ObservableObject {
+    @Published var counts: [Int] = [0, 0, 0, 0]
+}
+
 final class GameViewModel: ObservableObject {
     @Published var screen: Screen = .home
     @Published var mode: GameMode = .full
@@ -134,7 +139,11 @@ final class GameViewModel: ObservableObject {
     @Published var grouped: Bool = false                // 理牌分组模式开关
     @Published var groupedGroups: [[Card]] = []        // 一键理分组结果（缓存，显示层直接用）
     @Published var dealStartedAt: Date = Date()         // 本局发牌动画起点
-    @Published var dealtCounts: [Int] = [0, 0, 0, 0]    // 发牌中各家已落牌数
+    /// 发牌中各家已落牌数：独立 ObservableObject（v2.0.11）。
+    /// 以前是 vm 的 @Published，每轮更新都触发整张牌桌 body 重建，
+    /// 是发牌期间主线程 hitch 的来源之一；现在只有徽章计数小标签
+    /// 观察它，更新不波及牌桌其余部分。
+    let dealCounter = DealCounter()
     @Published var firstMarkSeat: Int = -1              // 首出标记座位（首手出/不出后消失）
 
     let settings: AppSettings
@@ -278,7 +287,7 @@ final class GameViewModel: ObservableObject {
         trustee = false
         phase = .idle
         firstMarkSeat = -1
-        dealtCounts = [0, 0, 0, 0]
+        dealCounter.counts = [0, 0, 0, 0]
         screen = .home
         selected = []
         bombFx = ""
@@ -350,7 +359,7 @@ final class GameViewModel: ObservableObject {
         pendingNote = note
         currentSeat = leader
         firstMarkSeat = leader
-        dealtCounts = [0, 0, 0, 0]
+        dealCounter.counts = [0, 0, 0, 0]
         dealStartedAt = Date()
         phase = .dealing
         message = "发牌中…"
@@ -377,10 +386,8 @@ final class GameViewModel: ObservableObject {
                 }
             }
         }
-        // 落牌计数按轮批量更新（14 次而非 56 次）：dealtCounts 是
-        // @Published，每次写入都会触发整张牌桌重排；逐手写入
-        // （每 24ms 一次）正是发牌掉帧的元凶之一。按轮更新时
-        // 四家徽章张数一起涨，肉眼无区别。
+        // 落牌计数按轮批量更新（14 次而非 56 次），且计数在独立
+        // DealCounter 里，只有徽章小标签重排，整桌不重建（v2.0.11）。
         for round in 0..<14 {
             let lastEmission = round * 4 + 3
             let landAt = DealTiming.startDelay
@@ -390,7 +397,7 @@ final class GameViewModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + landAt) { [weak self] in
                 guard let self = self, self.gameToken == token,
                       self.phase == .dealing else { return }
-                self.dealtCounts = [count, count, count, count]
+                self.dealCounter.counts = [count, count, count, count]
             }
         }
         // 理牌滑入与级牌提示各一声轻响
@@ -413,7 +420,7 @@ final class GameViewModel: ObservableObject {
 
     private func finishDeal() {
         guard phase == .dealing else { return }
-        dealtCounts = hands.map { $0.count }
+        dealCounter.counts = hands.map { $0.count }
         let leader = pendingLeader
         let note = pendingNote
         message = (note.isEmpty ? "" : note + " · ")
@@ -610,41 +617,53 @@ final class GameViewModel: ObservableObject {
         aiWork?.cancel()
         let token = gameToken
         let turn = turnSeq
-        // 先决策再等思考时间（本回合桌面不会变），延时 1.5–3 秒
-        let cards = aiDecide(seat: seat)
-        var delay = Double.random(in: 1.5...3.0)
-        if let cs = cards, let info = Rules.analyze(cs, level: roundLevel), info.isBombClass {
-            delay = Double.random(in: 2.3...3.0)
-        } else if cards == nil {
-            delay = Double.random(in: 1.5...2.1)
-        }
-        let work = DispatchWorkItem { [weak self] in
-            guard let self = self, self.gameToken == token, self.turnSeq == turn,
-                  self.phase == .playing, self.currentSeat == seat else { return }
-            if seat == 0 && !self.trustee { return }
-            if let cs = cards {
-                self.doPlay(seat: seat, cards: cs)
-            } else {
-                self.doPass(seat: seat)
-            }
-        }
-        aiWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
-    }
-
-    private func aiDecide(seat: Int) -> [Card]? {
+        // 决策计算放后台队列（v2.0.11）：组合搜索以前在主线程同步
+        // 跑，回合切换/发牌结束帧会被堵出 hitch。先快照本回合
+        // 状态（桌面不会变），后台算完回主线程按思考延时出牌；
+        // 思考延时 1.5–3 秒从回合开始计，计算耗时包含在内。
         let hand = hands[seat]
         let partner = (seat + 2) % 4
         let partnerRemaining = finished.contains(partner) ? 0 : hands[partner].count
-        if let last = lastPlay, last.seat != seat, let lastCombo = last.combo {
-            let opponents = [(seat + 1) % 4, (seat + 3) % 4].filter { !finished.contains($0) }
-            let opponentMin = opponents.map { hands[$0].count }.min() ?? 27
-            return AI.findFollow(hand: hand, last: lastCombo, level: roundLevel,
-                                 partnerWinning: last.seat == partner,
-                                 partnerRemaining: partnerRemaining,
-                                 opponentMinRemaining: opponentMin)
+        let lastSeat = lastPlay?.seat ?? -1
+        let lastCombo = (lastPlay != nil && lastPlay!.seat != seat)
+            ? lastPlay!.combo : nil
+        let opponents = [(seat + 1) % 4, (seat + 3) % 4]
+            .filter { !finished.contains($0) }
+        let opponentMin = opponents.map { hands[$0].count }.min() ?? 27
+        let level = roundLevel
+        let startedAt = Date()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let cards: [Card]?
+            if let lastCombo {
+                cards = AI.findFollow(hand: hand, last: lastCombo,
+                                      level: level,
+                                      partnerWinning: lastSeat == partner,
+                                      partnerRemaining: partnerRemaining,
+                                      opponentMinRemaining: opponentMin)
+            } else {
+                cards = AI.findLead(hand: hand, level: level,
+                                    partnerRemaining: partnerRemaining)
+            }
+            var delay = Double.random(in: 1.5...3.0)
+            if let cs = cards,
+               let info = Rules.analyze(cs, level: level), info.isBombClass {
+                delay = Double.random(in: 2.3...3.0)
+            } else if cards == nil {
+                delay = Double.random(in: 1.5...2.1)
+            }
+            let remain = max(0, delay - Date().timeIntervalSince(startedAt))
+            DispatchQueue.main.asyncAfter(deadline: .now() + remain) { [weak self] in
+                guard let self = self, self.gameToken == token,
+                      self.turnSeq == turn, self.phase == .playing,
+                      self.currentSeat == seat else { return }
+                if seat == 0 && !self.trustee { return }
+                if let cs = cards {
+                    self.doPlay(seat: seat, cards: cs)
+                } else {
+                    self.doPass(seat: seat)
+                }
+            }
         }
-        return AI.findLead(hand: hand, level: roundLevel, partnerRemaining: partnerRemaining)
     }
 
     // MARK: 出牌 / 不出

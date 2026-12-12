@@ -94,29 +94,29 @@ struct TableView: View {
                     clockView.position(clockPosition(w: w, h: h, handTop: handTop))
                 }
 
-                // 发牌期间操作区整组不渲染（手牌由发牌层逐张飞入，
-                // 落点与真实手牌完全一致，播完无缝衔接、不瞬间整排出现）
-                if vm.phase != .dealing {
-                    bottomControls
-                        .position(x: margin + 160, y: handTop - 82)
-                        .transition(.opacity)
+                // 操作区与真实手牌始终在视图树里，发牌期间仅透明+
+                // 不可点（v2.0.11）：以前发牌结束那一帧才创建 27 张
+                // 带阴影牌面+整组按钮，是结束切换 hitch 的来源；
+                // 现在创建成本在进桌时付清，结束帧只是改透明度。
+                // opacity 0 的图层不参与 GPU 合成，不增加发牌负担。
+                bottomControls
+                    .position(x: margin + 160, y: handTop - 82)
+                    .opacity(vm.phase == .dealing ? 0 : 1)
+                    .allowsHitTesting(vm.phase != .dealing)
 
-                    actionCluster(defaultPos: actionDefault,
-                                  minX: margin + actionHalfW,
-                                  maxX: w - margin - actionHalfW,
-                                  minY: 96, maxY: handTop - 42)
-                        .position(actionPos)
-                        .transition(.opacity)
-                }
+                actionCluster(defaultPos: actionDefault,
+                              minX: margin + actionHalfW,
+                              maxX: w - margin - actionHalfW,
+                              minY: 96, maxY: handTop - 42)
+                    .position(actionPos)
+                    .opacity(vm.phase == .dealing ? 0 : 1)
+                    .allowsHitTesting(vm.phase != .dealing)
 
-                // 发牌期间不渲染真实手牌（27 张带阴影牌面在发牌层
-                // 下方参与合成是掉帧元凶之一）；发牌层落点与真实
-                // 手牌一致，播完切换无缝。
-                if vm.phase != .dealing {
-                    handArea(width: w, cardW: cardW, handH: handH)
-                        .frame(width: w, height: handH)
-                        .position(x: w / 2, y: handTop + handH / 2)
-                }
+                handArea(width: w, cardW: cardW, handH: handH)
+                    .frame(width: w, height: handH)
+                    .position(x: w / 2, y: handTop + handH / 2)
+                    .opacity(vm.phase == .dealing ? 0 : 1)
+                    .allowsHitTesting(vm.phase != .dealing)
 
                 if !vm.bombFx.isEmpty {
                     bombFxView.position(x: w / 2, y: h * 0.38)
@@ -152,8 +152,9 @@ struct TableView: View {
                 }
             }
             .frame(width: w, height: h)
-            .animation(.easeInOut(duration: 0.35),
-                       value: vm.phase == .dealing)
+            // 不给 phase 切换加整桌隐式动画（v2.0.11）：以前 0.35 秒
+            // 动画会让结束帧整桌参与动画插值，加重切换 hitch；
+            // 发牌层本身已是完整过渡，手牌/按钮直接显形即可。
         }
         .onChange(of: vm.bombFx) { _, newValue in
             guard !newValue.isEmpty else { return }
@@ -264,10 +265,6 @@ struct TableView: View {
 
     private func handCount(_ seat: Int) -> Int {
         guard seat >= 0, seat < vm.hands.count else { return 0 }
-        // 发牌中徽章显示已落牌数，逐张涨到 27；开打后显示真实剩余
-        if vm.phase == .dealing, seat < vm.dealtCounts.count {
-            return vm.dealtCounts[seat]
-        }
         return vm.hands[seat].count
     }
 
@@ -327,9 +324,11 @@ struct TableView: View {
                         .font(.system(size: 11.5, weight: .heavy))
                         .foregroundStyle(Theme.gold)
                 } else {
-                    Text("剩 \(handCount(seat)) 张")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Theme.cream.opacity(0.75))
+                    // 发牌中计数由独立小标签观察 DealCounter 更新，
+                    // 不触发整桌重建（v2.0.11 防掉帧）
+                    DealtCountLabel(counter: vm.dealCounter, seat: seat,
+                                    dealing: vm.phase == .dealing,
+                                    fallback: handCount(seat))
                 }
             }
         }
@@ -930,5 +929,23 @@ struct FirstMarkView: View {
             .shadow(color: Theme.gold.opacity(0.9), radius: 12)
             .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
             .allowsHitTesting(false)
+    }
+}
+
+
+/// 座位徽章「剩 X 张」小标签：发牌期间观察 DealCounter 显示
+/// 已落牌数，更新只重排这一个小标签（v2.0.11）。
+private struct DealtCountLabel: View {
+    @ObservedObject var counter: DealCounter
+    var seat: Int
+    var dealing: Bool
+    var fallback: Int
+
+    var body: some View {
+        let count = dealing && seat >= 0 && seat < counter.counts.count
+            ? counter.counts[seat] : fallback
+        Text("剩 \(count) 张")
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(Theme.cream.opacity(0.75))
     }
 }

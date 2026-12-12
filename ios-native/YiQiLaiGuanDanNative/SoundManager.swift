@@ -206,14 +206,36 @@ final class SoundManager: NSObject {
         }
     }
 
-    private func loadVoiceData() {
-        voiceDataLoaded = true
+    private var voiceLoading = false
+
+    /// 启动时后台预加载语音数据（v2.0.11）：VoiceData.json 约
+    /// 1.9MB，以前首句语音时在主线程同步读文件+解析 JSON，
+    /// 正压在发牌结束/开打切换帧上造成 hitch。
+    func preloadVoiceData() {
+        guard !voiceDataLoaded, !voiceLoading else { return }
+        voiceLoading = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let parsed = Self.parseVoiceData()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.voiceLoading = false
+                self.voiceDataLoaded = true
+                self.voiceData = parsed
+                // 预加载期间排队的语音现在开始播
+                if self.voicePlayer == nil, !self.voiceQueue.isEmpty {
+                    self.playNextVoice()
+                }
+            }
+        }
+    }
+
+    private static func parseVoiceData()
+        -> [[String: (base64: String, ms: Int)]]? {
         guard let url = Bundle.main.url(forResource: "VoiceData", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let raw = try? JSONSerialization.jsonObject(with: data),
               let groups = raw as? [Any] else {
-            voiceData = nil
-            return
+            return nil
         }
         var parsed: [[String: (base64: String, ms: Int)]] = []
         for group in groups {
@@ -229,12 +251,21 @@ final class SoundManager: NSObject {
             }
             parsed.append(dict)
         }
-        voiceData = parsed
+        return parsed
+    }
+
+    private func loadVoiceData() {
+        // 同步兜底（预加载未跑时）；正常路径走 preloadVoiceData
+        voiceDataLoaded = true
+        voiceData = Self.parseVoiceData()
     }
 
     private func playNextVoice() {
         guard !voiceQueue.isEmpty else { return }
-        if !voiceDataLoaded { loadVoiceData() }
+        if !voiceDataLoaded {
+            if voiceLoading { return }  // 预加载完成回调会续播
+            loadVoiceData()
+        }
         let item = voiceQueue.removeFirst()
         guard sfxOn,
               let groups = voiceData,

@@ -154,18 +154,28 @@ private struct FPSLabelView: View {
     }
 }
 
-/// 帧率计：CADisplayLink 统计，约每 0.5 秒刷新一次。
+/// 帧率计（v2.0.11 重写口径）：
+/// 旧版按「0.5 秒窗口内回调次数 / 窗口时长」整段结算，窗口边界
+/// 只要压上一次主线程卡顿，整段就被拉到十几 FPS，看起来像持续
+/// 掉帧，其实只是一次 hitch 被放大（录屏里 12/14 FPS 即此类）。
+/// 新版保存最近 0.5 秒内每一帧的 displayLink.timestamp，
+/// FPS = (帧数-1) / (最后一帧-第一帧) 滚动计算，数值稳定真实，
+/// 短卡顿只短暂下拉、不整段崩盘；上限钳制 120。
+/// 口径说明：它测的是 displayLink 回调节奏 ≈ 实际呈现刷新率；
+/// ProMotion 静止画面系统可能主动降刷省电，那不是 App 掉帧，
+/// 故帧率计以 preferred 120 请求高刷，动画期间数值才代表流畅度。
 final class FPSMeter: NSObject, ObservableObject {
     @Published var fps: Int = 0
     private var link: CADisplayLink?
-    private var frames = 0
-    private var lastTime: CFTimeInterval = 0
+    /// 最近约 0.5 秒的帧时间戳（滚动窗口）。
+    private var stamps: [CFTimeInterval] = []
+    private var lastPublish: CFTimeInterval = 0
 
     func setEnabled(_ enabled: Bool) {
         if enabled {
             guard link == nil else { return }
-            frames = 0
-            lastTime = 0
+            stamps.removeAll()
+            lastPublish = 0
             let displayLink = CADisplayLink(target: self,
                                             selector: #selector(tick(_:)))
             // 解锁 ProMotion 120Hz：帧率计本身按最高刷新率采样，
@@ -180,21 +190,32 @@ final class FPSMeter: NSObject, ObservableObject {
         } else {
             link?.invalidate()
             link = nil
+            stamps.removeAll()
             fps = 0
         }
     }
 
     @objc private func tick(_ displayLink: CADisplayLink) {
-        if lastTime == 0 {
-            lastTime = displayLink.timestamp
-            return
+        let now = displayLink.timestamp
+        stamps.append(now)
+        // 只保留最近 0.5 秒窗口内的帧
+        let cutoff = now - 0.5
+        var drop = 0
+        while drop < stamps.count && stamps[drop] < cutoff {
+            drop += 1
         }
-        frames += 1
-        let elapsed = displayLink.timestamp - lastTime
-        if elapsed >= 0.5 {
-            fps = Int((Double(frames) / elapsed).rounded())
-            frames = 0
-            lastTime = displayLink.timestamp
+        if drop > 0 {
+            stamps.removeFirst(drop)
+        }
+        // 每 0.25 秒最多发布一次，且数值不变不发布，
+        // 避免帧率标签刷新本身触发视图重排
+        guard now - lastPublish >= 0.25, stamps.count >= 2,
+              let first = stamps.first, now > first else { return }
+        lastPublish = now
+        let value = Int((Double(stamps.count - 1) / (now - first)).rounded())
+        let clamped = min(120, max(0, value))
+        if clamped != fps {
+            fps = clamped
         }
     }
 

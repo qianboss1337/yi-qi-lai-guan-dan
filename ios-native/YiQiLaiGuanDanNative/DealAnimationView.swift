@@ -365,10 +365,11 @@ final class DealCanvasView: UIView {
 
     private func pilePosition(seat: Int, w: CGFloat, h: CGFloat,
                               handTop: CGFloat) -> CGPoint {
-        let sideX = min(172, w * 0.25)
+        // 左右牌摞内移，避免盖住座位徽章「剩 X 张」文字（录屏核查）
+        let sideX = min(198, w * 0.27)
         switch seat {
         case 1: return CGPoint(x: sideX, y: h * 0.38)
-        case 2: return CGPoint(x: w / 2, y: max(116, h * 0.24))
+        case 2: return CGPoint(x: w / 2, y: max(130, h * 0.26))
         case 3: return CGPoint(x: w - sideX, y: h * 0.38)
         default: return CGPoint(x: w / 2, y: handTop - 66)
         }
@@ -465,10 +466,60 @@ enum CardImageCache {
     private static let cardBlack = UIColor(red: 0.08, green: 0.10, blue: 0.16, alpha: 1)
 
     private static var cache: [String: UIImage] = [:]
+    private static let cacheLock = NSLock()
+    private static var prewarmed = false
+
+    private static func cached(_ key: String) -> UIImage? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        return cache[key]
+    }
+
+    private static func store(_ key: String, _ image: UIImage) {
+        cacheLock.lock(); store(key, image); cacheLock.unlock()
+    }
+
+    /// 启动时后台预渲染全部牌面/牌背/提示图（v2.0.11）：
+    /// 以前第一局发牌瞬间在主线程现渲染几十张牌面+解码大小王图，
+    /// 是发牌开始 hitch（录屏 12 FPS 窗口）的主因。预热后发牌
+    /// 构建只查缓存。cardW 取横屏手牌宽 58（与 TableView 一致）。
+    static func prewarm() {
+        cacheLock.lock()
+        if prewarmed { cacheLock.unlock(); return }
+        prewarmed = true
+        cacheLock.unlock()
+        DispatchQueue.global(qos: .userInitiated).async {
+            // 全部普通牌面（无角标版 + 各级牌角标版），宽度覆盖
+            // TableView.cardW 的实际取值范围（横屏约 46–58）
+            for width: CGFloat in [46, 50, 54, 56, 58] {
+                for rank in 2...14 {
+                    for suit in 0...3 {
+                        let card = Card(id: rank * 10 + suit, rank: rank,
+                                        suit: suit, joker: 0)
+                        _ = face(card: card, width: width, levelRank: -1)
+                        _ = face(card: card, width: width, levelRank: rank)
+                    }
+                }
+                _ = face(card: Card(id: 901, rank: 0, suit: -1, joker: 1),
+                         width: width, levelRank: 2)
+                _ = face(card: Card(id: 902, rank: 0, suit: -1, joker: 2),
+                         width: width, levelRank: 2)
+            }
+            _ = back(width: 36)
+            _ = back(width: 46)
+            _ = dealingPill()
+            _ = firstMark()
+            for rank in ["2", "3", "4", "5", "6", "7", "8", "9", "10",
+                         "J", "Q", "K", "A"] {
+                _ = levelPrompt(rank)
+            }
+        }
+    }
 
     private static func renderer(size: CGSize) -> UIGraphicsImageRenderer {
         let format = UIGraphicsImageRendererFormat()
-        format.scale = min(UIScreen.main.scale, 3)
+        // 飞行牌图 cap 2x：3x 纹理首次上 GPU 上传量大一截，
+        // 飞行中 2x 足够清晰，落定后真实手牌仍是矢量渲染。
+        format.scale = min(UIScreen.main.scale, 2)
         format.opaque = false
         return UIGraphicsImageRenderer(size: size, format: format)
     }
@@ -497,7 +548,7 @@ enum CardImageCache {
         let badge: String? = (card.joker == 0 && card.rank == levelRank)
             ? (card.suit == 1 ? "配" : "级") : nil
         let key = "face-\(card.rank)-\(card.suit)-\(card.joker)-\(badge ?? "")-\(Int(width))"
-        if let cached = cache[key] { return cached }
+        if let cached = cached(key) { return cached }
         let height = width * 1.42
         let corner = max(4, width * 0.12)
         let image = renderer(size: CGSize(width: width, height: height))
@@ -544,7 +595,7 @@ enum CardImageCache {
                     drawBadge(badge, width: width)
                 }
             }
-        cache[key] = image
+        store(key, image)
         return image
     }
 
@@ -610,7 +661,7 @@ enum CardImageCache {
 
     static func back(width: CGFloat) -> UIImage {
         let key = "back-\(Int(width))"
-        if let cached = cache[key] { return cached }
+        if let cached = cached(key) { return cached }
         let height = width * 1.42
         let corner = max(3, width * 0.12)
         let image = renderer(size: CGSize(width: width, height: height))
@@ -644,12 +695,12 @@ enum CardImageCache {
                 path.lineWidth = 0.8
                 path.stroke()
             }
-        cache[key] = image
+        store(key, image)
         return image
     }
 
     static func dealingPill() -> UIImage {
-        if let cached = cache["dealingPill"] { return cached }
+        if let cached = cached("dealingPill") { return cached }
         let font = roundedFont(15, .heavy)
         let size = textSize("发牌中…", font: font)
         let pillSize = CGSize(width: size.width + 32, height: size.height + 12)
@@ -665,12 +716,12 @@ enum CardImageCache {
             drawText("发牌中…", font: font, color: goldLight,
                      at: CGPoint(x: 16, y: 6))
         }
-        cache["dealingPill"] = image
+        store("dealingPill", image)
         return image
     }
 
     static func firstMark() -> UIImage {
-        if let cached = cache["firstMark"] { return cached }
+        if let cached = cached("firstMark") { return cached }
         let font = roundedFont(16, .black)
         let size = textSize("首 出", font: font)
         let pillSize = CGSize(width: size.width + 36, height: size.height + 14)
@@ -697,14 +748,14 @@ enum CardImageCache {
                      color: UIColor(red: 0.48, green: 0.24, blue: 0, alpha: 1),
                      at: CGPoint(x: 18, y: 7))
         }
-        cache["firstMark"] = image
+        store("firstMark", image)
         return image
     }
 
     /// 中央级牌提示整图：白牌大红字级牌 +「本局打 X · 逢人配 ♥X」。
     static func levelPrompt(_ rankText: String) -> UIImage {
         let key = "levelPrompt-\(rankText)"
-        if let cached = cache[key] { return cached }
+        if let cached = cached(key) { return cached }
         let size = CGSize(width: 308, height: 124)
         let image = renderer(size: size).image { ctx in
             let rect = CGRect(origin: .zero, size: size)
@@ -765,7 +816,7 @@ enum CardImageCache {
                      font: UIFont.systemFont(ofSize: 16, weight: .bold),
                      color: cream, at: CGPoint(x: 104, y: 72))
         }
-        cache[key] = image
+        store(key, image)
         return image
     }
 }

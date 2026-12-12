@@ -58,6 +58,10 @@ struct YiQiLaiGuanDanNativeApp: App {
                     SoundManager.shared.setBGM(vm.settings.bgm)
                     // 预热发牌音效播放器池，避免发牌时主线程新建播放器掉帧
                     SoundManager.shared.prepareDealSounds()
+                    // 后台预渲染全部牌面图 + 预加载语音数据（v2.0.11）：
+                    // 第一局发牌/首句语音不再在主线程现渲染/现解析
+                    CardImageCache.prewarm()
+                    SoundManager.shared.preloadVoiceData()
                 }
         }
     }
