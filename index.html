@@ -247,7 +247,7 @@
          that buried the bottom card — stacked spans keep it exactly one
          character wide in every engine. Loose / single columns get no
          label at all. */
-      .col-tag{ position:absolute; left:3px; bottom:3px; z-index:5; background:rgba(5,8,18,.8); color:#ffd94d; font-size:.68rem; font-weight:900; line-height:1.3; text-align:center; padding:.16rem .08rem; border-radius:.18rem; pointer-events:none; border:1px solid rgba(232,201,106,.8); box-shadow:0 1px 3px rgba(0,0,0,.6); text-shadow:0 1px 2px rgba(0,0,0,.8); }
+      .col-tag{ position:absolute; left:3px; bottom:3px; z-index:40; background:rgba(5,8,18,.8); color:#ffd94d; font-size:.68rem; font-weight:900; line-height:1.3; text-align:center; padding:.16rem .08rem; border-radius:.18rem; pointer-events:none; border:1px solid rgba(232,201,106,.8); box-shadow:0 1px 3px rgba(0,0,0,.6); text-shadow:0 1px 2px rgba(0,0,0,.8); }
       .col-tag span{ display:block; }
       /* ---------- selected-cards preview strip (above the hand) ---------- */
       .sel-preview{ position:absolute; left:50%; transform:translateX(-50%); bottom:calc(var(--handH) + 4rem); z-index:9; display:flex; align-items:center; gap:.4rem; max-width:calc(100% - 1.2rem); background:rgba(3,35,29,.72); border:1px solid rgba(255,217,77,.45); border-radius:.55rem; padding:.18rem .45rem; box-shadow:0 4px 12px rgba(0,25,20,.4); }
@@ -1135,7 +1135,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.3.6">v1.3.6</div>
+      <div class="home-version" aria-label="游戏版本 v1.3.7">v1.3.7</div>
     </div>
 
     <!-- orientation veil: opaque teal cover raised by JS for the whole
@@ -2808,15 +2808,17 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
         var lastCardEl = null;
         col.cards.forEach(function(c){
           var ce = handCardEl(c);
-          // a reused card may still carry a previous column's tag
-          var oldTag = ce.querySelector('.col-tag'); if (oldTag) oldTag.remove();
           ce.classList.toggle('sel', !!selected[c.id]);
           lastCardEl = ce; colEl.appendChild(ce);
         });
-        // label goes INSIDE the bottom card, at its bottom-left corner —
-        // never as a child of the column (a column child gets stretched
-        // by layoutHand's top positioning into a banner over the column)
-        if (col.tag && lastCardEl) lastCardEl.appendChild(colTagEl(col.tag));
+        // label hangs on the COLUMN, over the bottom card's bottom-left
+        // corner. It used to live INSIDE the bottom card, but .card has
+        // overflow:hidden and a 3-4 character tag is taller than a
+        // shrunken card (many columns -> small --cw), so the card clipped
+        // the tag's top character away — 三带二 rendered as 带二.
+        // layoutHand only ever positions .card children, so a .col-tag
+        // child of the column is never stretched or moved by it.
+        if (col.tag && lastCardEl) colEl.appendChild(colTagEl(col.tag));
         frag.appendChild(colEl);
       });
       handEl.innerHTML = '';
