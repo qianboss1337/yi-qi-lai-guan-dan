@@ -281,21 +281,32 @@ def group_hand(hand, level):
     """
     if not hand:
         return []
-    weights = {"jokerBomb": 100, "bomb": 90, "sflush": 80,
-               "trioSeq": 70, "pairSeq": 60, "full": 50,
-               "straight": 40, "trio": 30, "pair": 20, "single": 10}
 
+    # v2.0.21：提取优先级按强度——天王炸 → 6炸以上 → 同花顺 →
+    # 5炸 → 4炸 → 钢板 → 三连对 → 顺子 → 三带二 → 三张 → 对子 →
+    # 单张。此前所有炸弹都在同花顺前提取，4/5 炸会拆掉同花顺、
+    # 抢走补同花顺的逢人配。评分权重同序：同花顺介于 5/6 炸之间。
     def score(cards, info):
-        return weights[info[0]] * 10000 + len(cards) * 100 + min(info[1], 100)
+        if info[0] == "bomb":
+            weight = 8000 + min(len(cards), 12) * 100
+        else:
+            weight = {"jokerBomb": 10000, "sflush": 8550, "trioSeq": 7000,
+                      "pairSeq": 6000, "full": 5000, "straight": 4000,
+                      "trio": 3000, "pair": 2000, "single": 1000}[info[0]]
+        return weight * 100 + len(cards) * 100 + min(info[1], 100)
 
     pool, groups = list(hand), []
-    for stage in ("jokerBomb", "bomb", "sflush", "trioSeq", "pairSeq",
-                  "straight", "full", "trio", "pair", "single"):
+    stages = [("jokerBomb", 4, 4), ("bomb", 6, 12), ("sflush", 5, 5),
+              ("bomb", 5, 5), ("bomb", 4, 4), ("trioSeq", 6, 6),
+              ("pairSeq", 6, 6), ("straight", 5, 5), ("full", 5, 5),
+              ("trio", 3, 3), ("pair", 2, 2), ("single", 1, 1)]
+    for stage, min_count, max_count in stages:
         while pool:
             best = None
             for cs in gen_combos(pool, level):
                 info = analyze(cs, level)
-                if not info or info[0] != stage:
+                if (not info or info[0] != stage
+                        or not min_count <= len(cs) <= max_count):
                     continue
                 wilds = sum(1 for c in cs if is_wild(c, level))
                 if best is not None:
@@ -416,8 +427,10 @@ def types(groups, level=L):
     return [analyze(g, level)[0] for g in groups]
 
 
-# 理牌1：炸弹不被顺子拆走（4444 + 34567 冲突，保炸弹）
-hand = [C(4), C(4, 2), C(4, 3), C(4, 1), C(3), C(5), C(6), C(7), C(9), C(9, 2)]
+# 理牌1：炸弹不被普通顺子拆走（4444 + 混花34567 冲突，保炸弹；
+# v2.0.21 起同花34567是同花顺，优先于4炸，见文末同花顺用例）
+hand = [C(4), C(4, 2), C(4, 3), C(4, 1),
+        C(3, 2), C(5, 3), C(6, 2), C(7, 3), C(9), C(9, 2)]
 g = group_hand(hand, L)
 check("bomb" in types(g), "理牌保炸弹不拆顺子: %s" % types(g))
 check(sum(len(x) for x in g) == len(hand), "理牌不丢牌")
@@ -596,8 +609,9 @@ for grp in g:
           "组内有序 %s: %s" % (analyze(grp, L)[0], ranks_of(grp)))
 
 # ---- 开源原理贪心提取（v2.0.17）----
-# 贪心1：炸弹优先于顺子提取（4444+34567 先抽炸弹）
-hand = [C(4), C(4, 2), C(4, 3), C(4, 1), C(3), C(5), C(6), C(7)]
+# 贪心1：炸弹优先于普通顺子提取（4444+混花34567 先抽炸弹）
+hand = [C(4), C(4, 2), C(4, 3), C(4, 1),
+        C(3, 2), C(5, 3), C(6, 2), C(7, 3)]
 g = group_hand(hand, L)
 check(types(g)[0] == "bomb" and len(g[0]) == 4,
       "贪心炸弹优先提取: %s" % types(g))
@@ -612,5 +626,56 @@ hand = [C(3), C(9), C(9, 2), C(8), C(8, 2), C(8, 3), C(8, 1), DW()]
 g = group_hand(hand, L)
 check(types(g) == ["bomb", "pair", "single", "single"],
       "评分排序成列: %s" % types(g))
+
+# ---- 同花顺不被小炸弹拆（v2.0.21，Hayden 问理牌会不会组同花顺）----
+# 同花顺1：34567同花顺 + 其他花色555（四张5炸可拆）→ 保同花顺，
+# 剩三张5成三张，不再先抽4炸把同花顺拆散
+hand = [C(3), C(4), C(5), C(6), C(7), C(5, 1), C(5, 2), C(5, 3),
+        C(9), C(9, 2)]
+g = group_hand(hand, L)
+check("sflush" in types(g) and "bomb" not in types(g),
+      "4炸不拆同花顺: %s" % types(g))
+check(ranks_of(g[types(g).index("sflush")]) == [3, 4, 5, 6, 7],
+      "同花顺整组升序: %s" % (g,))
+
+# 同花顺2：34567同花顺 + 其他花色5555（五张5炸可拆）→ 保同花顺，
+# 剩四张5仍是4炸，两组都在
+hand = [C(3), C(4), C(5), C(6), C(7),
+        C(5, 1), C(5, 2), C(5, 3), C(5, 1), C(9)]
+g = group_hand(hand, L)
+check("sflush" in types(g), "5炸不拆同花顺: %s" % types(g))
+check(any(t == "bomb" and len(x) == 4 for t, x in zip(types(g), g)),
+      "拆剩四张5仍成4炸: %s" % types(g))
+check(types(g).index("sflush") < types(g).index("bomb"),
+      "同花顺排在4炸左边: %s" % types(g))
+
+# 同花顺3：逢人配补同花顺（34_67+逢人配）不被888+逢人配的4炸抢走
+hand = [C(3), C(4), C(6), C(7), W(), C(8), C(8, 2), C(8, 3), C(13)]
+g = group_hand(hand, L)
+check("sflush" in types(g) and "bomb" not in types(g),
+      "逢人配优先补同花顺不凑4炸: %s" % types(g))
+sf = g[types(g).index("sflush")]
+check(any(is_wild(c, L) for c in sf), "逢人配在同花顺组里")
+
+# 同花顺4：6炸强于同花顺照常先提取（34567同花顺+五张其他5=六张5炸）
+hand = [C(3), C(4), C(5), C(6), C(7),
+        C(5, 1), C(5, 2), C(5, 3), C(5, 1), C(5, 2), C(9)]
+g = group_hand(hand, L)
+check(types(g)[0] == "bomb" and len(g[0]) == 6,
+      "6炸优先于同花顺提取: %s" % types(g))
+
+# 同花顺5：逢人配能凑6炸时先凑6炸（88888+逢人配），不补同花顺
+hand = [C(3), C(4), C(6), C(7), W(),
+        C(8), C(8, 2), C(8, 3), C(8), C(8, 2), C(13)]
+g = group_hand(hand, L)
+check(any(t == "bomb" and len(x) == 6 for t, x in zip(types(g), g)),
+      "逢人配凑6炸优先: %s" % types(g))
+
+# 同花顺6：无冲突时同花顺与4炸共存整组保留
+hand = [C(3), C(4), C(5), C(6), C(7),
+        C(9), C(9, 2), C(9, 3), C(9, 1), C(13)]
+g = group_hand(hand, L)
+check("sflush" in types(g) and "bomb" in types(g),
+      "同花顺与4炸共存: %s" % types(g))
 
 print("理牌/提示全部 %d 个断言通过" % passed)

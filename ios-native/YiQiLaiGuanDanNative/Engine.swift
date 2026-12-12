@@ -840,40 +840,59 @@ enum AI {
     /// 顺序（王炸、炸弹优先）。两项目均无 LICENSE 文件，许可证
     /// 不明，故只借鉴原理、以下为自有实现，未复制其代码。
     ///
-    /// 提取优先级：天王炸 → 炸弹 → 同花顺 → 钢板 → 三连对 →
-    /// 顺子 → 三带二 → 三张 → 对子 → 单张。同阶段内按评分
-    /// （牌型权重×10000 + 张数×100 + 主牌强度）取最高一组，
-    /// 提取后从牌池移除再找下一组，直到牌池为空。
+    /// 提取优先级按炸弹类强度（v2.0.21 修复：此前所有炸弹都在
+    /// 同花顺之前提取，四/五张炸弹会先拿走同花顺的牌、或抢走
+    /// 补同花顺的逢人配，导致理不出同花顺）：
+    /// 天王炸 → 6 张及以上炸弹 → 同花顺 → 5 张炸弹 → 4 张炸弹 →
+    /// 钢板 → 三连对 → 顺子 → 三带二 → 三张 → 对子 → 单张。
+    /// 同花顺强于 5 炸、弱于 6 炸，故优先保同花顺不被 4/5 炸
+    /// 拆掉，逢人配也优先补同花顺而非凑小炸弹；只有能凑
+    /// 6 炸以上时才先提取大炸弹。同阶段内按评分（牌型权重 +
+    /// 张数 + 主牌强度）取最高一组，提取后从牌池移除再找
+    /// 下一组，直到牌池为空。
     /// 组内顺序见 orderedGroup（顺子升序、三带二三前对后、
     /// 逢人配摆在所代表位置）。
     static func groupHand(hand: [Card], level: Int) -> [[Card]] {
         if hand.isEmpty { return [] }
 
-        func typeWeight(_ type: ComboType) -> Int {
-            switch type {
-            case .jokerBomb: return 100
-            case .bomb: return 90
-            case .sflush: return 80
-            case .trioSeq: return 70
-            case .pairSeq: return 60
-            case .full: return 50
-            case .straight: return 40
-            case .trio: return 30
-            case .pair: return 20
-            case .single: return 10
-            }
-        }
+        // 评分权重与提取优先级一致：同花顺（8550）介于 5 炸
+        // （8500）与 6 炸（8600）之间，成列时强组合在左。
         func score(cards: [Card], info: Combo) -> Int {
-            return typeWeight(info.type) * 10000
-                + cards.count * 100
+            let weight: Int
+            switch info.type {
+            case .jokerBomb: weight = 10000
+            case .bomb: weight = 8000 + min(cards.count, 12) * 100
+            case .sflush: weight = 8550
+            case .trioSeq: weight = 7000
+            case .pairSeq: weight = 6000
+            case .full: weight = 5000
+            case .straight: weight = 4000
+            case .trio: weight = 3000
+            case .pair: weight = 2000
+            case .single: weight = 1000
+            }
+            return weight * 100 + cards.count * 100
                 + min(info.main, 100)
         }
 
         var pool = hand
         var groups: [[Card]] = []
-        let stages: [ComboType] = [.jokerBomb, .bomb, .sflush,
-                                   .trioSeq, .pairSeq, .straight,
-                                   .full, .trio, .pair, .single]
+        // (牌型, 最少张数, 最多张数)：炸弹按张数拆三个阶段，
+        // 同花顺夹在 6 炸与 5 炸之间。
+        let stages: [(type: ComboType, minCount: Int, maxCount: Int)] = [
+            (.jokerBomb, 4, 4),
+            (.bomb, 6, 12),
+            (.sflush, 5, 5),
+            (.bomb, 5, 5),
+            (.bomb, 4, 4),
+            (.trioSeq, 6, 6),
+            (.pairSeq, 6, 6),
+            (.straight, 5, 5),
+            (.full, 5, 5),
+            (.trio, 3, 3),
+            (.pair, 2, 2),
+            (.single, 1, 1),
+        ]
         for stage in stages {
             while !pool.isEmpty {
                 // 本阶段候选：从当前牌池生成组合，只取本牌型，
@@ -883,7 +902,9 @@ enum AI {
                 var best: (cards: [Card], info: Combo, wilds: Int)? = nil
                 for cs in genCombos(hand: pool, level: level) {
                     guard let info = Rules.analyze(cs, level: level),
-                          info.type == stage else { continue }
+                          info.type == stage.type,
+                          cs.count >= stage.minCount,
+                          cs.count <= stage.maxCount else { continue }
                     let wilds = cs.filter { $0.isWild(level: level) }.count
                     if let cur = best {
                         let sNew = score(cards: cs, info: info)
