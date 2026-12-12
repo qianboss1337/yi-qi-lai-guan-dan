@@ -994,10 +994,67 @@ private final class HandDragTracker: ObservableObject {
     var groupedMoved: Bool = false
 }
 
+/// 拖动手柄小手图标（v2.0.20，Hayden 要求）：平时是张开的
+/// 小巴掌，按住拖动时变成握拳抓取，松开恢复巴掌。SF Symbols
+/// 无握拳符号，故两种形态都自绘金色矢量小手（24×24 网格），
+/// 固定尺寸切换不引起布局跳动。
+private struct DragHandIcon: View {
+    var grabbing: Bool
+
+    var body: some View {
+        Canvas { ctx, size in
+            let u = size.width / 24
+            let gold = Theme.goldLight.opacity(grabbing ? 1 : 0.92)
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: x * u, y: y * u)
+            }
+            func capsule(_ a: CGPoint, _ b: CGPoint,
+                         width: CGFloat, color: Color) {
+                var p = Path()
+                p.move(to: a)
+                p.addLine(to: b)
+                ctx.stroke(p, with: .color(color),
+                           style: StrokeStyle(lineWidth: width * u,
+                                              lineCap: .round))
+            }
+            func rounded(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat,
+                         _ h: CGFloat, _ r: CGFloat, color: Color) {
+                let rect = CGRect(x: x * u, y: y * u,
+                                  width: w * u, height: h * u)
+                ctx.fill(Path(roundedRect: rect, cornerRadius: r * u),
+                         with: .color(color))
+            }
+            if grabbing {
+                // 握拳：拳身 + 四个指节 + 拇指斜压在拳面抓取
+                rounded(5, 10, 14, 11.5, 3.5, color: gold)
+                for x in [5.4, 8.8, 12.2, 15.6] as [CGFloat] {
+                    rounded(x, 5.8, 3.0, 5.7, 1.5, color: gold)
+                }
+                capsule(pt(7, 16.8), pt(13.5, 12.8),
+                        width: 4.2, color: Theme.navyDeep)
+                capsule(pt(7, 16.8), pt(13.5, 12.8),
+                        width: 3.2, color: Theme.gold)
+            } else {
+                // 巴掌：拇指斜伸 + 掌身 + 四指张开
+                capsule(pt(6.2, 13.5), pt(3.2, 10.2),
+                        width: 3.0, color: gold)
+                rounded(5.5, 11, 13, 11, 3, color: gold)
+                for (cx, top) in [(7.0, 4.5), (10.4, 2.8),
+                                  (13.8, 3.8), (17.0, 6.0)]
+                    as [(CGFloat, CGFloat)] {
+                    capsule(pt(cx, 13), pt(cx, top),
+                            width: 3.0, color: gold)
+                }
+            }
+        }
+    }
+}
+
 /// 操作按钮排（提示/不出/出牌 + 拖动手柄），独立视图（v2.0.18）：
 /// 拖动状态与记住的位置都在本视图内部，拖动时只更新本视图的
 /// offset 变换，整桌与手牌不重建；松手才写 UserDefaults 保存。
-/// 手柄为四向移动图标（不带文字，Hayden 要求）。
+/// 手柄为小巴掌图标（不带文字，Hayden 要求 v2.0.20）：
+/// 平时张开手掌，按住拖动时变成握拳抓取，松开恢复巴掌。
 private struct ActionClusterView: View, Equatable {
     // equatable 隔离（v2.0.19）：倒计时/气泡等整桌更新时，
     // 只要按钮排自身参数没变就跳过重建，拖动中不被打扰。
@@ -1039,12 +1096,11 @@ private struct ActionClusterView: View, Equatable {
 
     var body: some View {
         VStack(spacing: 4) {
-            // 手柄只用四向移动图标，不带文字（Hayden 要求）
-            Image(systemName: "arrow.up.and.down.and.left.and.right")
-                .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(Theme.goldLight.opacity(isDragging ? 1 : 0.9))
+            // 手柄小巴掌：平时张开手掌，按住变握拳抓取（v2.0.20）
+            DragHandIcon(grabbing: isDragging)
+                .frame(width: 20, height: 20)
             .padding(.horizontal, 18)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .background(Color.black.opacity(isDragging ? 0.55 : 0.38),
                         in: Capsule())
             .overlay(Capsule().strokeBorder(
