@@ -433,21 +433,29 @@ private struct FloatingCardsView: View {
             if Double.random(in: 0..<1) < Double(dt) * 0.22 {
                 targets[i] = CGFloat.random(in: 30...52)
             }
-            // 陀螺仪重力：倾斜手机牌朝倾斜方向加速漂移，带惯性阻尼；
-            // 回正后重力消失，恢复无规则随意飘（拖动中的牌不受影响，
-            // 本循环已跳过 dragging）
+            // 陀螺仪重力：漂移速度与手机倾斜程度/倾斜速度匹配
+            // （Hayden 要求）——倾斜角度越大漂得越快，快速倾斜时
+            // 明显加速涌向倾斜方向，缓慢小幅倾斜只轻轻漂移，
+            // 回正后速度自然衰减恢复随意飘。拖动中的牌不受影响。
             let g = gravity.screenGravity
             let gMag = hypot(g.dx, g.dy)
             if gMag > 0.04 {
-                v.dx += g.dx * 300 * dt
-                v.dy += g.dy * 300 * dt
-                // 轻阻尼防无限加速，上限钳制手感自然
+                // 非线性映射：小倾斜轻柔、大倾斜强劲；
+                // rotationRate 倾斜角速度再叠加响应，快速倾斜
+                // 时加速度和速度上限同步抬高
+                let rateBoost = min(gravity.tiltRate, 2.2)
+                let accelScale = 170 + 460 * gMag + CGFloat(rateBoost) * 300
+                v.dx += g.dx * accelScale * dt
+                v.dy += g.dy * accelScale * dt
+                // 轻阻尼防无限加速；速度上限随倾斜速度抬高但封顶
                 let damp = exp(-0.55 * Double(dt))
                 v.dx *= CGFloat(damp)
                 v.dy *= CGFloat(damp)
+                let maxSpeed = min(330 + CGFloat(rateBoost) * 130, 580)
                 let sp = hypot(v.dx, v.dy)
-                if sp > 330 {
-                    v = CGVector(dx: v.dx / sp * 330, dy: v.dy / sp * 330)
+                if sp > maxSpeed {
+                    v = CGVector(dx: v.dx / sp * maxSpeed,
+                                 dy: v.dy / sp * maxSpeed)
                 }
                 rotVel[i] += Double(g.dx) * 14 * Double(dt)
             } else {
@@ -542,6 +550,9 @@ private struct FloatingCardsView: View {
 final class GravitySensor: ObservableObject {
     /// 界面坐标系倾斜重力（x 向右为正，y 向下为正，量级约 0...1）。
     private(set) var screenGravity: CGVector = .zero
+    /// 倾斜角速度（rad/s，平滑后）：快速倾斜时大、静止时衰减到 0，
+    /// 用于让漂浮速度跟随手机倾斜速度。
+    private(set) var tiltRate: Double = 0
 
     private let manager = CMMotionManager()
     private var smoothed: (x: Double, y: Double, z: Double) = (0, 0, 0)
@@ -566,12 +577,19 @@ final class GravitySensor: ObservableObject {
             self.screenGravity = Self.mapToScreen(
                 gx: self.smoothed.x, gy: self.smoothed.y,
                 gz: self.smoothed.z)
+            // 倾斜角速度：pitch/roll 分量合成，平滑防抖；
+            // 停止倾斜后随采样自然衰减回 0
+            let r = motion.rotationRate
+            let rate = hypot(r.x, r.y)
+            self.tiltRate += (rate - self.tiltRate) * 0.30
+            if self.tiltRate < 0.02 { self.tiltRate = 0 }
         }
     }
 
     func stop() {
         manager.stopDeviceMotionUpdates()
         screenGravity = .zero
+        tiltRate = 0
         hasSample = false
     }
 
