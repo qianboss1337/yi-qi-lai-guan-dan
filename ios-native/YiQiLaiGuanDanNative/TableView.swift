@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 牌桌：四家布局、出牌区、手牌（滑动选牌）、可拖动操作按钮排、
+/// 牌桌：四家布局、出牌区、手牌（滑动选牌）、固定居中操作组、
 /// 倒计时闹钟、气泡、炸弹特效、发牌/进贡/结算面板。
 /// 右上角按钮排为深蓝金边普通按钮（不用液态玻璃）。
 struct TableView: View {
@@ -47,12 +47,9 @@ struct TableView: View {
             let bottomBarH: CGFloat = 46
             let handTop = h - 4 - bottomBarH - handH
 
-            // 操作组默认位置与拖动钳制（始终留在安全区内）。
-            // v2.0.31：操作组按参考图顺序居中一行
-            // （不出-倒计时-提示-出牌）；拖动手柄拖动时整组一起移动，
-            // 松手保存位置（UserDefaults 持久化），下一局/
-            // 重开/杀掉重启都恢复，默认位置仅首次使用。
-            let actionHalfW: CGFloat = 186 * scaleFactor
+            // 操作组固定居中（v2.0.32 Hayden 最新决定：不再
+            // 拖动、去掉小手与位置记忆），不出-倒计时-提示-
+            // 出牌居中一行；只在己方回合显示。
             let actionDefault = CGPoint(
                 x: w / 2,
                 y: landscape ? handTop - (vm.grouped ? 84 : 52)
@@ -121,7 +118,7 @@ struct TableView: View {
                 }
 
                 // AI 回合倒计时贴 AI 头像旁（v2.0.30）；己方
-                // 倒计时已并入操作组（按钮排左侧），随组拖动。
+                // 倒计时在固定居中的操作组内，己方回合才显示。
                 if vm.phase == .playing && vm.currentSeat != 0 {
                     clockView.position(clockPosition(w: w, h: h, handTop: handTop))
                         .zIndex(65)
@@ -167,28 +164,27 @@ struct TableView: View {
                         .allowsHitTesting(vm.phase != .dealing)
                         .zIndex(60)
 
-                    // 按钮排是独立视图（v2.0.18）：拖动状态只在它
-                    // 内部，拖动只更新它自己的 offset 变换，不再
-                    // 触发整桌/手牌重建（卡顿闪烁根源）。
+                    // 操作组固定居中、只在己方回合显示
+                    // （v2.0.32）：别人回合整组淡出隐藏，AI
+                    // 倒计时贴 AI 头像旁；托管时整组隐藏，
+                    // 底部栏「恢复」按钮保留。常驻视图树只改
+                    // 透明度，显隐不重建、不跳动。
+                    let showAction = vm.isPlayerTurn && !vm.trustee
                     ActionClusterView(
-                        defaultPos: actionDefault,
-                        minX: margin + actionHalfW,
-                        maxX: w - margin - actionHalfW,
-                        minY: 96, maxY: handTop - 42,
+                        pos: actionDefault,
                         scaleFactor: scaleFactor,
-                        showClock: vm.phase == .playing
-                            && vm.currentSeat == 0,
                         countdown: vm.countdown,
-                        hintEnabled: vm.isPlayerTurn && !vm.trustee,
+                        hintEnabled: showAction,
                         passEnabled: canPass,
-                        playEnabled: vm.isPlayerTurn && !vm.trustee
-                            && vm.canPlaySelected,
+                        playEnabled: showAction && vm.canPlaySelected,
                         onHint: { vm.hint() },
                         onPass: { vm.pass() },
                         onPlay: { vm.playSelected() })
                         .equatable()
-                        .opacity(vm.phase == .dealing ? 0 : 1)
-                        .allowsHitTesting(vm.phase != .dealing)
+                        .opacity(showAction ? 1 : 0)
+                        .allowsHitTesting(showAction)
+                        .animation(.easeInOut(duration: 0.25),
+                                   value: showAction)
                         .zIndex(70)
 
                 }
@@ -1380,62 +1376,6 @@ private final class HandDragTracker: ObservableObject {
     var groupedInvalid: Bool = false
 }
 
-/// 拖动手柄小手图标（v2.0.20，Hayden 要求）：平时是张开的
-/// 小巴掌，按住拖动时变成握拳抓取，松开恢复巴掌。SF Symbols
-/// 无握拳符号，故两种形态都自绘金色矢量小手（24×24 网格），
-/// 固定尺寸切换不引起布局跳动。
-private struct DragHandIcon: View {
-    var grabbing: Bool
-
-    var body: some View {
-        Canvas { ctx, size in
-            let u = size.width / 24
-            let gold = Theme.goldLight.opacity(grabbing ? 1 : 0.92)
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                CGPoint(x: x * u, y: y * u)
-            }
-            func capsule(_ a: CGPoint, _ b: CGPoint,
-                         width: CGFloat, color: Color) {
-                var p = Path()
-                p.move(to: a)
-                p.addLine(to: b)
-                ctx.stroke(p, with: .color(color),
-                           style: StrokeStyle(lineWidth: width * u,
-                                              lineCap: .round))
-            }
-            func rounded(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat,
-                         _ h: CGFloat, _ r: CGFloat, color: Color) {
-                let rect = CGRect(x: x * u, y: y * u,
-                                  width: w * u, height: h * u)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: r * u),
-                         with: .color(color))
-            }
-            if grabbing {
-                // 握拳：拳身 + 四个指节 + 拇指斜压在拳面抓取
-                rounded(5, 10, 14, 11.5, 3.5, color: gold)
-                for x in [5.4, 8.8, 12.2, 15.6] as [CGFloat] {
-                    rounded(x, 5.8, 3.0, 5.7, 1.5, color: gold)
-                }
-                capsule(pt(7, 16.8), pt(13.5, 12.8),
-                        width: 4.2, color: Theme.navyDeep)
-                capsule(pt(7, 16.8), pt(13.5, 12.8),
-                        width: 3.2, color: Theme.gold)
-            } else {
-                // 巴掌：拇指斜伸 + 掌身 + 四指张开
-                capsule(pt(6.2, 13.5), pt(3.2, 10.2),
-                        width: 3.0, color: gold)
-                rounded(5.5, 11, 13, 11, 3, color: gold)
-                for (cx, top) in [(7.0, 4.5), (10.4, 2.8),
-                                  (13.8, 3.8), (17.0, 6.0)]
-                    as [(CGFloat, CGFloat)] {
-                    capsule(pt(cx, 13), pt(cx, top),
-                            width: 3.0, color: gold)
-                }
-            }
-        }
-    }
-}
-
 /// 倒计时圆环（v2.0.15 设计，v2.0.30 抽为独立视图）：
 /// 深蓝底金边圆环，进度随 15 秒缩短，中央数字+小闹钟；
 /// ≤5 秒变红脉冲。AI 回合贴头像旁、己方并入操作组共用。
@@ -1493,37 +1433,23 @@ private struct ClockRingView: View {
     }
 }
 
-/// 操作组（不出-倒计时-提示-出牌 + 拖动手柄，v2.0.31
-/// 按参考图居中一行）：拖手柄整组一起
-/// 移动；拖动位置持久记忆（AppStorage，松手保存，下一局/
-/// 重开/杀掉重启恢复，默认位置仅首次使用）。独立视图
-/// （v2.0.18）：拖动只更新本视图 offset，不重建整桌。
-/// 拖动状态与记住的位置都在本视图内部，拖动时只更新本视图的
-/// offset 变换，整桌与手牌不重建；松手才写 UserDefaults 保存。
-/// 手柄为小巴掌图标（不带文字，Hayden 要求 v2.0.20）：
-/// 平时张开手掌，按住拖动时变成握拳抓取，松开恢复巴掌。
+/// 操作组（不出-倒计时-提示-出牌，v2.0.32 Hayden 最新决定）：
+/// 固定居中显示，不再拖动（去掉小巴掌手柄与位置记忆）；
+/// 只在己方回合显示（父视图淡入淡出），别人回合整组隐藏，
+/// AI 倒计时贴 AI 头像旁显示；托管时整组隐藏，底部栏
+/// 「恢复」按钮保留可取消托管。独立视图 equatable 隔离，
+/// 倒计时/气泡等整桌更新时参数不变就跳过重建。
 private struct ActionClusterView: View, Equatable {
-    // equatable 隔离（v2.0.19）：倒计时/气泡等整桌更新时，
-    // 只要按钮排自身参数没变就跳过重建，拖动中不被打扰。
-    // 闭包不参与比较（每次整桌更新都会生成新闭包）。
     static func == (lhs: ActionClusterView, rhs: ActionClusterView) -> Bool {
-        lhs.defaultPos == rhs.defaultPos && lhs.minX == rhs.minX
-            && lhs.maxX == rhs.maxX && lhs.minY == rhs.minY
-            && lhs.maxY == rhs.maxY && lhs.scaleFactor == rhs.scaleFactor
-            && lhs.showClock == rhs.showClock
+        lhs.pos == rhs.pos && lhs.scaleFactor == rhs.scaleFactor
             && lhs.countdown == rhs.countdown
             && lhs.hintEnabled == rhs.hintEnabled
             && lhs.passEnabled == rhs.passEnabled
             && lhs.playEnabled == rhs.playEnabled
     }
 
-    var defaultPos: CGPoint
-    var minX: CGFloat
-    var maxX: CGFloat
-    var minY: CGFloat
-    var maxY: CGFloat
+    var pos: CGPoint
     var scaleFactor: CGFloat
-    var showClock: Bool
     var countdown: Int
     var hintEnabled: Bool
     var passEnabled: Bool
@@ -1532,95 +1458,19 @@ private struct ActionClusterView: View, Equatable {
     var onPass: () -> Void
     var onPlay: () -> Void
 
-    // 拖动位置记忆：v2.0.31 操作组顺序/默认位置按参考图
-    // 改为居中（不出-倒计时-提示-出牌），换新键避免旧保存
-    // 偏移把新默认位置带偏；首次居中，拖过后松手保存，
-    // 下一局/重开/重启持久恢复。
-    @AppStorage("actionGroupOffsetX2") private var savedOffsetX: Double = 0
-    @AppStorage("actionGroupOffsetY2") private var savedOffsetY: Double = 0
-    @State private var drag: CGSize = .zero
-    @State private var isDragging = false
-
-    private var pos: CGPoint {
-        CGPoint(
-            x: min(max(defaultPos.x + CGFloat(savedOffsetX) + drag.width,
-                       minX), maxX),
-            y: min(max(defaultPos.y + CGFloat(savedOffsetY) + drag.height,
-                       minY), maxY))
-    }
-
     var body: some View {
-        VStack(spacing: 4) {
-            // 手柄小巴掌：平时张开手掌，按住变握拳抓取（v2.0.20）
-            DragHandIcon(grabbing: isDragging)
-                .frame(width: 20, height: 20)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 4)
-            .background(Color.black.opacity(isDragging ? 0.55 : 0.38),
-                        in: Capsule())
-            .overlay(Capsule().strokeBorder(
-                Theme.gold.opacity(isDragging ? 0.95 : 0.55), lineWidth: 1))
-            // 扩大触摸区，手柄小但好抓
-            .contentShape(Rectangle().inset(by: -8))
-            .gesture(
-                // 关键修复（v2.0.19 不跟手/残影根源）：DragGesture
-                // 默认用 .local 坐标系，视图被 position 移动后
-                // 本地原点跟着动，translation 与位移互相反馈，
-                // 造成滞后、抖动、多份残影。改 .global 后
-                // translation 是纯手指位移，1:1 真跟手。
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .onChanged { value in
-                        var t = Transaction()
-                        t.disablesAnimations = true
-                        withTransaction(t) {
-                            if !isDragging { isDragging = true }
-                            drag = value.translation
-                        }
-                    }
-                    .onEnded { value in
-                        // 松手才钳制并保存位置（写一次 UserDefaults）
-                        let targetX = defaultPos.x + CGFloat(savedOffsetX)
-                            + value.translation.width
-                        let targetY = defaultPos.y + CGFloat(savedOffsetY)
-                            + value.translation.height
-                        var t = Transaction()
-                        t.disablesAnimations = true
-                        withTransaction(t) {
-                            savedOffsetX = Double(
-                                min(max(targetX, minX), maxX) - defaultPos.x)
-                            savedOffsetY = Double(
-                                min(max(targetY, minY), maxY) - defaultPos.y)
-                            drag = .zero
-                            isDragging = false
-                        }
-                    })
-            // 操作组顺序按参考图（v2.0.31）：不出-倒计时-
-            // 提示-出牌居中一行。倒计时槽位常驻占位，己方
-            // 回合显示圆环，AI 回合留空，按钮位置不跳动；
-            // 整组已 scaleEffect，圆环传 scaleFactor 1。
-            HStack(spacing: 10) {
-                actionButton("不出", prominent: false,
-                             enabled: passEnabled) { onPass() }
-                ZStack {
-                    if showClock {
-                        ClockRingView(countdown: countdown,
-                                      scaleFactor: 1)
-                            .transition(.opacity
-                                .combined(with: .scale(scale: 0.8)))
-                    }
-                }
+        HStack(spacing: 10) {
+            actionButton("不出", prominent: false,
+                         enabled: passEnabled) { onPass() }
+            ClockRingView(countdown: countdown, scaleFactor: 1)
                 .frame(width: 52, height: 52)
-                .animation(.easeInOut(duration: 0.25), value: showClock)
-                actionButton("提示", prominent: false,
-                             enabled: hintEnabled) { onHint() }
-                actionButton("出牌", prominent: true,
-                             enabled: playEnabled) { onPlay() }
-            }
+            actionButton("提示", prominent: false,
+                         enabled: hintEnabled) { onHint() }
+            actionButton("出牌", prominent: true,
+                         enabled: playEnabled) { onPlay() }
         }
         .scaleEffect(scaleFactor)
         .position(pos)
-        // 拖动跟手不带隐式动画，避免滞后与闪烁
-        .transaction { $0.animation = nil }
     }
 
     private func actionButton(_ title: String, prominent: Bool,
