@@ -712,7 +712,13 @@ struct TableView: View {
                 .frame(height: 1)
         }
         .contentShape(Rectangle())
-        .onTapGesture { }
+        // 底栏空白点击取消选中（v2.0.36 Hayden 反馈点空白
+        // 只有上半部分有效）：以前空手势吞掉点击，底栏
+        // 空白点按什么都不发生；按钮本身在上层不受影响。
+        .onTapGesture {
+            if vm.noBeat { vm.noBeatPassNow() }
+            else { vm.clearSelection() }
+        }
     }
 
     /// 底部栏（v2.0.31 按参考图）：左下己方头像，花色图标
@@ -1006,11 +1012,24 @@ struct TableView: View {
                                        select: handDrag.slideSelecting ?? true)
                     }
                 }
-                .onEnded { _ in
+                .onEnded { value in
+                    // 点手牌区空白取消选中（v2.0.36）：手牌区
+                    // 全幅手势以前把下半部分空白点按吞掉
+                    // （起点不在牌面整段无效、什么都不发生），
+                    // 只有上半部分背景空白能取消。起点在空白
+                    // 且基本没移动的点按＝取消选中；从空白
+                    // 滑进牌面仍整段无效不补选、不取消。
+                    let blankTap = handDrag.slideInvalid
+                        && abs(value.translation.width) < 10
+                        && abs(value.translation.height) < 10
                     handDrag.visited.removeAll()
                     handDrag.slideSelecting = nil
                     handDrag.slideLastIndex = -1
                     handDrag.slideInvalid = false
+                    if blankTap && !vm.trustee {
+                        if vm.noBeat { vm.noBeatPassNow() }
+                        else { vm.clearSelection() }
+                    }
                 })
     }
 
@@ -1189,6 +1208,17 @@ struct TableView: View {
                         handDrag.groupedSelecting = nil
                         handDrag.groupedLastCol = -1
                         handDrag.groupedInvalid = false
+                    }
+                    // 点理牌区空白取消选中（v2.0.36）：列间
+                    // 空隙/列上方/两侧空白基本没移动的点按
+                    // 取消选中；从空白滑进列里仍整段无效。
+                    if handDrag.groupedInvalid
+                        && abs(value.translation.width) < 10
+                        && abs(value.translation.height) < 10
+                        && !vm.trustee {
+                        if vm.noBeat { vm.noBeatPassNow() }
+                        else { vm.clearSelection() }
+                        return
                     }
                     guard !vm.trustee, !handDrag.groupedMoved,
                           !handDrag.groupedInvalid,
