@@ -21,8 +21,6 @@ struct HomeView: View {
                         endRadius: max(geo.size.width, geo.size.height) * 0.55))
                     .ignoresSafeArea()
 
-                FloatingCardsView(size: geo.size)
-
                 VStack(spacing: landscape ? 10 : 18) {
                     Spacer(minLength: 0)
                     titleBlock(landscape: landscape)
@@ -39,13 +37,21 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.9")
+                        Text("v2.0.10")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)
                             .padding(.bottom, 10)
                     }
                 }
+
+                // 漂浮牌图层最高（Hayden 要求，与网页版一致）：
+                // 飘到标题/模式按钮/规则设置按钮/版本号上方时完整盖在
+                // 最上层。牌层只在牌本身区域拦截拖动，空白区域触摸
+                // 穿透到下层按钮；设置/规则弹窗与启动动画在
+                // ContentView 更高层，不会被漂浮牌盖住。
+                FloatingCardsView(size: geo.size)
+                    .zIndex(100)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -464,6 +470,30 @@ private struct FloatingCardsView: View {
                 away = CGVector(dx: away.dx / len, dy: away.dy / len)
                 v.dx += away.dx * 95 * dt
                 v.dy += away.dy * 95 * dt
+            }
+
+            // 牌间分离力（Hayden 要求漂浮时不要大量聚在一起）：
+            // 两两排斥保持间距、均匀散布；倾斜手机时也不会全挤到
+            // 一侧角落堆叠。9 张两两计算量小，不增加掉帧。
+            let desiredGap = cardWidth * 2.0
+            for j in 0..<specs.count where j != i {
+                let dx = p.x - pos[j].x
+                let dy = p.y - pos[j].y
+                let dist = hypot(dx, dy)
+                if dist < desiredGap {
+                    let overlap = 1 - dist / desiredGap
+                    // 距离越近推力越强（平方），重叠时足以分开；
+                    // 完全重合时给随机方向避免除零卡死
+                    let accel = 620 * overlap * overlap + 90 * overlap
+                    if dist > 0.5 {
+                        v.dx += dx / dist * accel * dt
+                        v.dy += dy / dist * accel * dt
+                    } else {
+                        let angle = Double(i * 40 + j * 17) * Double.pi / 180
+                        v.dx += CGFloat(cos(angle)) * accel * dt
+                        v.dy += CGFloat(sin(angle)) * accel * dt
+                    }
+                }
             }
 
             // 边界柔和转向：接近边缘提前转向，硬钳制不飞出屏幕
