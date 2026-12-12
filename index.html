@@ -13,7 +13,7 @@
         --teal-hi:#3ec9ab; --teal:#15a186; --teal-deep:#0a7263; --teal-dark:#07584a;
         --edge:#0a352d; --gold:#f5b921; --gold-soft:#ffd94d;
         --ink:#1a1a1a; --paper:#fdfcf7; --red:#c0272d; --black:#22242a;
-        --card-red:#ff2e44; --card-black:#eef2f8; --card-gold:#d8b24a;
+        --card-red:#c0272d; --card-black:#23262e; --card-gold:#b8860b;
         --panel:rgba(4,40,34,.55); --panel-line:rgba(255,255,255,.25);
         --text:#ffffff; --muted:#bfe8dd;
       }
@@ -142,59 +142,57 @@
       .pz-left{ left:21%; top:37%; transform:translateY(-50%); }
       .pz-right{ right:21%; top:37%; transform:translateY(-50%); }
       .cards-row{ display:flex; }
-      /* ---------- card: joker-circus skin ----------
-         Deep navy-black face with starfield specks and smoke wisps, an
-         ornate gold inner frame with a top-centre diamond, gold serif
-         ranks. Everything that must stay readable while cards are stacked
-         lives in the exposed top strip of each card: big rank + suit at
-         the top-left, and the glowing 级 / 配 badge at the top-right —
-         never at the bottom, where the next card in the column would
-         cover it. The centre carries one large suit pip inside a gold
-         diamond medallion; A gets a grander medallion, J/Q/K get a gold
-         crown + court letter. Red suits are a bright glowing red, black
-         suits silver-white, so the two colours separate at a glance even
-         at hand / mini size. Jokers use the full-bleed clown artwork
+      /* ---------- card: joker-circus skin, light edition ----------
+         Warm ivory-white face with a faint parchment grain, an ornate
+         gold inner frame with a top-centre diamond, serif ranks in deep
+         ink (black suits) and classic card red (red suits). Everything
+         that must stay readable while cards are stacked lives in the
+         exposed top strip of each card: big rank + suit at the top-left,
+         and the glowing 级 / 配 badge at the top-right — never at the
+         bottom, where the next card in the column would cover it. The
+         centre carries one large suit pip inside a gold diamond
+         medallion; A gets a grander medallion, J/Q/K get a gold crown +
+         court letter. Jokers use the full-bleed clown artwork
          (colour = 大王, silver = 小王), the artwork alone on the face. */
       .card{
         --w:44px; width:var(--w); height:calc(var(--w)*1.4); flex:none;
         background:
-          radial-gradient(circle at 22% 30%, rgba(255,255,255,.55) 0 1px, transparent 1.8px),
-          radial-gradient(circle at 74% 18%, rgba(255,255,255,.4) 0 1px, transparent 1.8px),
-          radial-gradient(circle at 84% 62%, rgba(255,255,255,.35) 0 1px, transparent 1.8px),
-          radial-gradient(circle at 34% 82%, rgba(255,255,255,.3) 0 1px, transparent 1.8px),
-          radial-gradient(ellipse 95% 55% at 82% 26%, rgba(150,170,220,.20), transparent 62%),
-          radial-gradient(ellipse 85% 52% at 12% 78%, rgba(130,150,210,.14), transparent 62%),
-          linear-gradient(160deg,#141d3a 0%,#0a1122 52%,#04070f 100%);
+          radial-gradient(circle at 22% 30%, rgba(184,134,11,.16) 0 1px, transparent 1.8px),
+          radial-gradient(circle at 74% 18%, rgba(184,134,11,.13) 0 1px, transparent 1.8px),
+          radial-gradient(circle at 84% 62%, rgba(184,134,11,.11) 0 1px, transparent 1.8px),
+          radial-gradient(circle at 34% 82%, rgba(184,134,11,.10) 0 1px, transparent 1.8px),
+          radial-gradient(ellipse 95% 55% at 82% 26%, rgba(255,255,255,.65), transparent 62%),
+          radial-gradient(ellipse 85% 52% at 12% 78%, rgba(216,178,74,.10), transparent 62%),
+          linear-gradient(160deg,#fffef8 0%,#fbf6e9 52%,#f3ecd7 100%);
         color:var(--card-black); border-radius:calc(var(--w)*.13);
-        border:1px solid #caa64f; box-shadow:0 2px 6px rgba(0,8,20,.55), inset 0 0 14px rgba(0,0,0,.5);
+        border:1px solid #b9973f; box-shadow:0 2px 6px rgba(0,30,24,.45), inset 0 0 10px rgba(184,134,11,.10);
         position:relative; user-select:none; margin-left:calc(var(--w)*-.42); overflow:hidden;
         font-family:Georgia,"Times New Roman","Songti SC",serif;
       }
       /* ornate gold inner frame + top-centre diamond, in the reference cards' style */
-      .card::before{ content:""; position:absolute; inset:calc(var(--w)*.055); border:calc(var(--w)*.03) solid rgba(216,178,74,.95); border-radius:calc(var(--w)*.07); box-shadow:inset 0 0 0 1px rgba(0,0,0,.55), 0 0 0 1px rgba(0,0,0,.3), inset 0 0 8px rgba(0,0,0,.35); pointer-events:none; z-index:2; }
-      .card::after{ content:"◆"; position:absolute; top:calc(var(--w)*.01); left:50%; transform:translateX(-50%); font-size:calc(var(--w)*.15); line-height:1; color:#e8c96a; text-shadow:0 1px 2px rgba(0,0,0,.7); pointer-events:none; z-index:2; }
+      .card::before{ content:""; position:absolute; inset:calc(var(--w)*.055); border:calc(var(--w)*.03) solid rgba(185,151,63,.9); border-radius:calc(var(--w)*.07); box-shadow:inset 0 0 0 1px rgba(255,255,255,.65), 0 0 0 1px rgba(120,90,10,.18), inset 0 0 8px rgba(184,134,11,.12); pointer-events:none; z-index:2; }
+      .card::after{ content:"◆"; position:absolute; top:calc(var(--w)*.01); left:50%; transform:translateX(-50%); font-size:calc(var(--w)*.15); line-height:1; color:#b8860b; text-shadow:0 1px 0 rgba(255,255,255,.8); pointer-events:none; z-index:2; }
       .card:first-child{ margin-left:0; }
-      .card .tl{ position:absolute; top:calc(var(--w)*.07); left:calc(var(--w)*.11); display:flex; flex-direction:column; align-items:center; line-height:.94; font-weight:900; z-index:3; text-shadow:0 1px 3px rgba(0,0,0,.75), 0 0 7px rgba(0,0,0,.5); }
+      .card .tl{ position:absolute; top:calc(var(--w)*.07); left:calc(var(--w)*.11); display:flex; flex-direction:column; align-items:center; line-height:.94; font-weight:900; z-index:3; }
       .card .tl .r{ font-size:calc(var(--w)*.38); letter-spacing:-.03em; }
       .card .tl .r10{ font-size:calc(var(--w)*.29); letter-spacing:-.06em; }
       .card .tl .s{ font-size:calc(var(--w)*.31); line-height:1.04; margin-top:calc(var(--w)*.03); }
-      .card .br{ position:absolute; bottom:calc(var(--w)*.07); right:calc(var(--w)*.11); display:flex; flex-direction:column; align-items:center; line-height:.94; font-weight:900; transform:rotate(180deg); z-index:3; text-shadow:0 1px 3px rgba(0,0,0,.75), 0 0 7px rgba(0,0,0,.5); }
+      .card .br{ position:absolute; bottom:calc(var(--w)*.07); right:calc(var(--w)*.11); display:flex; flex-direction:column; align-items:center; line-height:.94; font-weight:900; transform:rotate(180deg); z-index:3; }
       .card .br .r{ font-size:calc(var(--w)*.3); letter-spacing:-.03em; }
       .card .br .r10{ font-size:calc(var(--w)*.23); letter-spacing:-.06em; }
       .card .br .s{ font-size:calc(var(--w)*.25); line-height:1.04; margin-top:calc(var(--w)*.02); }
-      .card .big{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:calc(var(--w)*.82); transform:translateY(9%); text-shadow:0 2px 3px rgba(0,0,0,.6); filter:drop-shadow(0 0 calc(var(--w)*.07) rgba(216,178,74,.5)); z-index:1; }
-      .card .big::before{ content:""; position:absolute; left:50%; top:54%; width:calc(var(--w)*.68); height:calc(var(--w)*.68); transform:translate(-50%,-50%) rotate(45deg); border:calc(var(--w)*.028) solid rgba(216,178,74,.85); border-radius:calc(var(--w)*.05); background:radial-gradient(circle at 50% 45%, rgba(230,190,90,.18), rgba(6,10,22,.4) 74%); box-shadow:0 0 calc(var(--w)*.16) rgba(216,178,74,.35), inset 0 0 calc(var(--w)*.16) rgba(0,0,0,.5); z-index:-1; }
+      .card .big{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:calc(var(--w)*.82); transform:translateY(9%); filter:drop-shadow(0 0 calc(var(--w)*.06) rgba(184,134,11,.35)); z-index:1; }
+      .card .big::before{ content:""; position:absolute; left:50%; top:54%; width:calc(var(--w)*.68); height:calc(var(--w)*.68); transform:translate(-50%,-50%) rotate(45deg); border:calc(var(--w)*.028) solid rgba(185,151,63,.8); border-radius:calc(var(--w)*.05); background:radial-gradient(circle at 50% 45%, rgba(240,210,122,.28), rgba(255,252,240,.25) 74%); box-shadow:0 0 calc(var(--w)*.14) rgba(216,178,74,.30), inset 0 0 calc(var(--w)*.14) rgba(184,134,11,.12); z-index:-1; }
       /* A: grander medallion and pip */
       .card.ace .big{ font-size:calc(var(--w)*1.04); }
-      .card.ace .big::before{ width:calc(var(--w)*.8); height:calc(var(--w)*.8); border-color:#f0d27a; box-shadow:0 0 calc(var(--w)*.24) rgba(240,210,122,.55), inset 0 0 calc(var(--w)*.18) rgba(0,0,0,.5); }
+      .card.ace .big::before{ width:calc(var(--w)*.8); height:calc(var(--w)*.8); border-color:#c9a227; box-shadow:0 0 calc(var(--w)*.2) rgba(216,178,74,.45), inset 0 0 calc(var(--w)*.16) rgba(184,134,11,.14); }
       /* J / Q / K: gold crown + court letter over the suit, so faces read apart at a glance */
       .card .big.face-big{ flex-direction:column; transform:translateY(5%); gap:0; }
       .card .big.face-big::before{ top:52%; }
-      .card .face-big .crown{ font-size:calc(var(--w)*.3); line-height:1.05; color:#e8c96a; text-shadow:0 0 9px rgba(232,201,106,.85), 0 1px 2px rgba(0,0,0,.65); }
+      .card .face-big .crown{ font-size:calc(var(--w)*.3); line-height:1.05; color:#b8860b; text-shadow:0 0 7px rgba(216,178,74,.55); }
       .card .face-big .face-letter{ font-size:calc(var(--w)*.5); font-weight:900; line-height:1.02; }
       .card .face-big .face-suit{ font-size:calc(var(--w)*.3); line-height:1.05; }
       .card.red{ color:var(--card-red); }
-      .card.red .tl, .card.red .br{ text-shadow:0 1px 3px rgba(0,0,0,.8), 0 0 8px rgba(255,46,68,.45); }
       /* jokers: the reference clown artwork fills the whole face — colour
          print for 大王, black-and-white print for 小王. The artwork is
          cropped to the exact card aspect (5:7), so object-fit:cover shows
@@ -204,7 +202,7 @@
          JOKER pill, no big centre characters — the colour print is the
          大王 and the black-and-white print is the 小王, told apart by
          the artwork alone. */
-      .card.joker{ background:#070b16; }
+      .card.joker{ background:#f3ecd7; }
       .card.joker.bigj{ border-color:#e8c96a; box-shadow:0 2px 7px rgba(60,35,0,.55), 0 0 10px rgba(232,201,106,.35); }
       .card.joker::before, .card.joker::after{ display:none; }
       .card .joker-img{ position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 50%; display:block; z-index:0; }
@@ -214,7 +212,7 @@
       .card .wild{ position:absolute; top:calc(var(--w)*.07); right:calc(var(--w)*.08); z-index:4; background:linear-gradient(180deg,#ff4d5e,#b3001b); color:#fff; font-size:calc(var(--w)*.21); font-weight:900; border-radius:999px; padding:.1em .42em; line-height:1.3; border:1.5px solid #ffd9a8; box-shadow:0 0 12px rgba(255,70,85,.95), 0 0 6px rgba(255,190,60,.8), 0 1px 4px rgba(0,0,0,.6); font-family:"PingFang SC","Microsoft YaHei",sans-serif; }
       /* the wild card itself (红桃级牌) gets a warm tint + red-gold frame so
          it stands out from ordinary level cards before you read the badge */
-      .card.wildc{ background:radial-gradient(circle at 22% 30%, rgba(255,255,255,.5) 0 1px, transparent 1.8px), radial-gradient(ellipse 95% 60% at 50% 42%, rgba(255,64,80,.28), transparent 65%), radial-gradient(ellipse 85% 52% at 12% 78%, rgba(130,150,210,.12), transparent 62%), linear-gradient(160deg,#231126 0%,#160a20 52%,#07040f 100%); box-shadow:0 2px 6px rgba(0,8,20,.55), inset 0 0 16px rgba(255,60,80,.35), inset 0 0 8px rgba(240,165,0,.3); }
+      .card.wildc{ background:radial-gradient(circle at 22% 30%, rgba(192,39,45,.14) 0 1px, transparent 1.8px), radial-gradient(ellipse 95% 60% at 50% 42%, rgba(255,64,80,.16), transparent 65%), radial-gradient(ellipse 85% 52% at 12% 78%, rgba(216,178,74,.12), transparent 62%), linear-gradient(160deg,#fff8f3 0%,#fdeee6 52%,#f9e3d8 100%); border-color:#c96a4a; box-shadow:0 2px 6px rgba(0,30,24,.45), inset 0 0 14px rgba(255,80,90,.22), inset 0 0 8px rgba(240,165,0,.25); }
       .card.mini{ --w:34px; }
       /* ---------- player hand: columns stacked by rank ---------- */
       .hand-area{ position:absolute; left:0; right:0; bottom:.25rem; height:var(--handH); z-index:3; touch-action:none; }
@@ -311,38 +309,39 @@
       .batch.v .db{ margin-top:calc(var(--bh)*-.70); }
       .batch.v .db:first-child{ margin-top:0; }
       .db{ width:var(--bw); height:var(--bh); flex:none; border-radius:6px; } /* face: the shared navy card-back skin below */
-      /* ---------- card back: new skin (shared by seat backs, deal batches
-         and flying backs) — deep navy diamond lattice over a navy gradient,
-         a soft gold centre glow, and a gold rim inside a light edge, chosen
-         to sit quietly on the teal table ---------- */
+      /* ---------- card back: light skin (shared by seat backs, deal
+         batches and flying backs) — pale sky-blue diamond lattice over a
+         soft blue-white gradient, a gentle gold centre glow, and a gold
+         rim inside a white edge, chosen to sit quietly on the teal
+         table ---------- */
       .backs .back, .db{
-        background-color:#05070f;
+        background-color:#eef4fb;
         background-image:
-          radial-gradient(circle at 24% 26%, rgba(255,255,255,.6) 0 1px, transparent 1.8px),
-          radial-gradient(circle at 76% 20%, rgba(255,255,255,.45) 0 1px, transparent 1.8px),
-          radial-gradient(circle at 66% 80%, rgba(255,255,255,.4) 0 1px, transparent 1.8px),
-          radial-gradient(circle at 30% 74%, rgba(255,255,255,.35) 0 1px, transparent 1.8px),
-          radial-gradient(ellipse 90% 55% at 80% 24%, rgba(150,170,220,.18), transparent 62%),
-          radial-gradient(circle at 50% 50%, rgba(232,201,106,.4) 0 12%, rgba(232,201,106,0) 30%),
-          repeating-linear-gradient(45deg, rgba(216,178,74,.13) 0 2px, transparent 2px 9px),
-          repeating-linear-gradient(-45deg, rgba(216,178,74,.1) 0 2px, transparent 2px 9px),
-          linear-gradient(155deg,#131c38 0%,#0a1122 56%,#04070f 100%);
+          radial-gradient(circle at 24% 26%, rgba(255,255,255,.9) 0 1px, transparent 1.8px),
+          radial-gradient(circle at 76% 20%, rgba(255,255,255,.8) 0 1px, transparent 1.8px),
+          radial-gradient(circle at 66% 80%, rgba(255,255,255,.75) 0 1px, transparent 1.8px),
+          radial-gradient(circle at 30% 74%, rgba(255,255,255,.7) 0 1px, transparent 1.8px),
+          radial-gradient(ellipse 90% 55% at 80% 24%, rgba(255,255,255,.55), transparent 62%),
+          radial-gradient(circle at 50% 50%, rgba(232,201,106,.45) 0 12%, rgba(232,201,106,0) 30%),
+          repeating-linear-gradient(45deg, rgba(70,120,190,.16) 0 2px, transparent 2px 9px),
+          repeating-linear-gradient(-45deg, rgba(70,120,190,.12) 0 2px, transparent 2px 9px),
+          linear-gradient(155deg,#ffffff 0%,#dbe9f8 56%,#b9d2ee 100%);
         background-blend-mode:normal;
-        border:1.5px solid #e9c766;
-        box-shadow:0 2px 5px rgba(0,8,20,.55), inset 0 0 0 2px #05070f, inset 0 0 0 3.5px rgba(233,199,102,.95), inset 0 0 12px rgba(0,0,0,.6);
+        border:1.5px solid #b9973f;
+        box-shadow:0 2px 5px rgba(0,30,24,.45), inset 0 0 0 2px #ffffff, inset 0 0 0 3.5px rgba(185,151,63,.85), inset 0 0 12px rgba(70,120,190,.18);
       }
       .backs .back{ position:relative; }
-      .backs .back::after{ content:"◆"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:9px; color:rgba(255,222,120,.95); text-shadow:0 1px 3px rgba(0,0,0,.7); pointer-events:none; }
+      .backs .back::after{ content:"◆"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:9px; color:rgba(150,110,10,.9); text-shadow:0 1px 0 rgba(255,255,255,.85); pointer-events:none; }
       .db{ position:relative; }
-      .db::after{ content:"◆"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:rgba(255,222,120,.95); text-shadow:0 1px 3px rgba(0,10,30,.65); pointer-events:none; font-size:calc(var(--bw)*.38); }
+      .db::after{ content:"◆"; position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:rgba(150,110,10,.9); text-shadow:0 1px 0 rgba(255,255,255,.85); pointer-events:none; font-size:calc(var(--bw)*.38); }
       /* level-card pop-up: white card, big red level number, orange 级牌 tag */
-      .deal-level{ position:absolute; left:50%; top:56%; transform:translate(-50%,-50%); z-index:5; width:6rem; height:8rem; background:radial-gradient(ellipse 95% 55% at 82% 26%, rgba(150,170,220,.2), transparent 62%), linear-gradient(160deg,#141d3a 0%,#0a1122 52%,#04070f 100%); border-radius:.7rem; border:1.5px solid #caa64f; box-shadow:0 14px 34px rgba(0,8,20,.6), inset 0 0 0 4px #0a1122, inset 0 0 0 6px rgba(216,178,74,.85), inset 0 0 18px rgba(0,0,0,.5); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.35rem; pointer-events:none; }
+      .deal-level{ position:absolute; left:50%; top:56%; transform:translate(-50%,-50%); z-index:5; width:6rem; height:8rem; background:radial-gradient(ellipse 95% 55% at 82% 26%, rgba(255,255,255,.65), transparent 62%), linear-gradient(160deg,#fffef8 0%,#fbf6e9 52%,#f3ecd7 100%); border-radius:.7rem; border:1.5px solid #b9973f; box-shadow:0 14px 34px rgba(0,30,24,.5), inset 0 0 0 4px #fffef8, inset 0 0 0 6px rgba(185,151,63,.85), inset 0 0 18px rgba(184,134,11,.12); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.35rem; pointer-events:none; }
       .deal-level[hidden]{ display:none; }
       .deal-level.show{ animation:dealLevelPop .32s cubic-bezier(.2,1.4,.4,1) both; }
       .deal-level.hide{ opacity:0; transform:translate(-50%,-50%) scale(.88); transition:opacity .25s ease, transform .25s ease; }
       @keyframes dealLevelPop{ 0%{ transform:translate(-50%,-50%) scale(.55); opacity:0; } 60%{ transform:translate(-50%,-50%) scale(1.07); opacity:1; } 100%{ transform:translate(-50%,-50%) scale(1); opacity:1; } }
       .dl-tag{ background:linear-gradient(180deg,#ffa94d,#f08c00); color:#fff; font-size:.8rem; font-weight:900; letter-spacing:.35em; padding:.14rem .5rem .14rem .85rem; border-radius:999px; box-shadow:0 2px 6px rgba(180,100,0,.45); }
-      .dl-num{ font-size:3.9rem; font-weight:900; line-height:1; color:#ffd94d; font-family:Georgia,"Times New Roman",serif; text-shadow:0 0 16px rgba(255,217,77,.6), 0 2px 0 rgba(0,0,0,.5); }
+      .dl-num{ font-size:3.9rem; font-weight:900; line-height:1; color:#c0272d; font-family:Georgia,"Times New Roman",serif; text-shadow:0 0 14px rgba(255,205,50,.45), 0 2px 0 rgba(255,255,255,.7); }
       /* gold glowing 首出 shown in front of the first player at the end of the deal */
       .deal-first{ position:absolute; transform:translate(-50%,-50%); z-index:5; background:linear-gradient(180deg,#ffe066,#f5a623); color:#7a3b00; font-weight:900; font-size:1.05rem; letter-spacing:.25em; padding:.38rem .85rem .38rem 1.1rem; border-radius:999px; border:2px solid #fff3bf; box-shadow:0 0 22px rgba(255,217,77,.95), 0 4px 14px rgba(0,30,24,.5); pointer-events:none; animation:dealFirstPop .3s ease both; }
       .deal-first[hidden]{ display:none; }
@@ -794,8 +793,8 @@
       @keyframes rgTurn{ 0%,20%{ transform:rotate(0deg); } 52%,76%{ transform:rotate(-90deg); } 100%{ transform:rotate(0deg); } }
       .rg-speaker{ position:absolute; top:8px; left:50%; transform:translateX(-50%); width:22px; height:4px; border-radius:99px; background:rgba(232,201,106,.75); }
       .rg-bar{ position:absolute; bottom:7px; left:50%; transform:translateX(-50%); width:26px; height:4px; border-radius:99px; background:rgba(255,255,255,.4); }
-      .rg-mini-card{ width:40px; height:56px; border-radius:6px; border:1.5px solid rgba(216,178,74,.95); background:linear-gradient(160deg,#141d3a,#04070f); display:flex; align-items:center; justify-content:center; box-shadow:inset 0 0 10px rgba(0,0,0,.55), 0 0 12px rgba(216,178,74,.25); }
-      .rg-mini-card span{ font-family:Georgia,"Songti SC",serif; font-size:1.35rem; font-weight:900; color:#e8c96a; text-shadow:0 0 8px rgba(232,201,106,.7); }
+      .rg-mini-card{ width:40px; height:56px; border-radius:6px; border:1.5px solid rgba(185,151,63,.95); background:linear-gradient(160deg,#fffef8,#f3ecd7); display:flex; align-items:center; justify-content:center; box-shadow:inset 0 0 10px rgba(184,134,11,.14), 0 0 12px rgba(216,178,74,.25); }
+      .rg-mini-card span{ font-family:Georgia,"Songti SC",serif; font-size:1.35rem; font-weight:900; color:#b8860b; text-shadow:0 0 8px rgba(232,201,106,.5); }
       .rg-title{ margin:1.5rem 0 0; font-size:clamp(1.65rem,7.6vw,2.5rem); font-weight:900; letter-spacing:.1em; padding-left:.1em; line-height:1.25; white-space:nowrap;
         background:linear-gradient(100deg,#8a5a12 0%,#f5c542 24%,#fff3bf 42%,#ffd94d 56%,#b97e0c 80%,#f5c542 100%); background-size:220% 100%;
         -webkit-background-clip:text; background-clip:text; color:transparent; -webkit-text-fill-color:transparent;
@@ -1135,7 +1134,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.3.7">v1.3.7</div>
+      <div class="home-version" aria-label="游戏版本 v1.3.8">v1.3.8</div>
     </div>
 
     <!-- orientation veil: opaque teal cover raised by JS for the whole
