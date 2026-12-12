@@ -391,10 +391,23 @@ struct TableView: View {
                         colors: isOurs ? [Theme.goldLight, Theme.goldDark]
                                        : [Theme.navyLight, Theme.navy],
                         startPoint: .top, endPoint: .bottom))
-                Text(String(name.prefix(1)))
-                    .font(.system(size: 19, weight: .black))
-                    .foregroundStyle(isOurs ? Color(red: 0.28, green: 0.17, blue: 0.0)
-                                            : Theme.cream)
+                // AI 真人头像（v2.0.29）：圆形裁切显示，资源
+                // 缺失回退首字徽章；自己保持「你」金色徽章。
+                if seat > 0,
+                   let img = AvatarImage.image(
+                       vm.avatarResources.indices.contains(seat)
+                           ? vm.avatarResources[seat] : "") {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 42, height: 42)
+                        .clipShape(Circle())
+                } else {
+                    Text(String(name.prefix(1)))
+                        .font(.system(size: 19, weight: .black))
+                        .foregroundStyle(isOurs ? Color(red: 0.28, green: 0.17, blue: 0.0)
+                                                : Theme.cream)
+                }
             }
             .frame(width: 42, height: 42)
             .overlay(Circle().strokeBorder(

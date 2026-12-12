@@ -253,3 +253,26 @@ struct CardBackView: View, Equatable {
                 radius: flat ? 0 : 2.5, y: flat ? 0 : 1.5)
     }
 }
+
+
+/// AI 真人头像（v2.0.29）：Bundle 内 Avatar*.b64（256×256 JPEG
+/// 文本 base64），首次用到解码并缓存；缺失返回 nil 回退首字徽章。
+enum AvatarImage {
+    private static var cache: [String: UIImage] = [:]
+    private static let lock = NSLock()
+
+    static func image(_ resource: String) -> UIImage? {
+        if resource.isEmpty { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = cache[resource] { return hit }
+        guard let url = Bundle.main.url(forResource: resource,
+                                        withExtension: "b64"),
+              let text = try? String(contentsOf: url, encoding: .utf8),
+              let data = Data(base64Encoded: text.trimmingCharacters(
+                  in: .whitespacesAndNewlines)),
+              let img = UIImage(data: data) else { return nil }
+        cache[resource] = img
+        return img
+    }
+}
