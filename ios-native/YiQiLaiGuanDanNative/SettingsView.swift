@@ -17,7 +17,7 @@ struct SettingsView: View {
                     .transition(.opacity)
 
                 panel(landscape: landscape)
-                    .frame(maxWidth: landscape ? 800 : 540)
+                    .frame(maxWidth: min(landscape ? 800 : 540, geo.size.width - 48))
                     .frame(height: min(landscape ? 352 : 472, geo.size.height - 24))
                     .padding(.horizontal, landscape ? 36 : 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -31,7 +31,7 @@ struct SettingsView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .ignoresSafeArea()
+        // 遮罩铺满全屏，设置面板留在安全区内，不被灵动岛遮挡
     }
 
     private var backdrop: some View {

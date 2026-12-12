@@ -37,11 +37,11 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.0")
+                        Text("v2.0.1")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
-                            .padding(.trailing, 18)
-                            .padding(.bottom, 12)
+                            .padding(.trailing, 16)
+                            .padding(.bottom, 10)
                     }
                 }
             }
@@ -137,7 +137,8 @@ struct HomeView: View {
     }
 }
 
-/// 9 张漂浮牌：缓慢上下浮动 + 轻微旋转，可拖动（拖动时高亮放大）。
+/// 9 张漂浮牌：缓慢上下浮动 + 轻微旋转，可拖动（拖动时高亮放大，
+/// 沿轨迹留下金色粒子并自然消散，照网页版效果）。
 private struct FloatingCardsView: View {
     var size: CGSize
 
@@ -167,9 +168,20 @@ private struct FloatingCardsView: View {
     @State private var dragOffsets: [Int: CGSize] = [:]
     @State private var dragging: Int? = nil
 
+    // 拖动金色粒子轨迹
+    private struct Particle {
+        var pos: CGPoint
+        var vel: CGVector
+        var birth: TimeInterval
+        var life: Double
+        var radius: CGFloat
+    }
+    @State private var particles: [Particle] = []
+    @State private var lastSpawnPos: CGPoint? = nil
+
     var body: some View {
         let cardWidth: CGFloat = min(64, max(42, size.width * 0.075))
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             ZStack {
                 ForEach(Array(specs.enumerated()), id: \.offset) { index, spec in
@@ -189,15 +201,95 @@ private struct FloatingCardsView: View {
                                 .onChanged { value in
                                     dragging = index
                                     dragOffsets[index] = value.translation
+                                    // 沿拖动轨迹生成金色粒子（移动≥6pt 一批，防过密）
+                                    let center = CGPoint(
+                                        x: size.width * spec.x
+                                            + value.translation.width,
+                                        y: size.height * spec.y + floatY
+                                            + value.translation.height)
+                                    let now = Date()
+                                        .timeIntervalSinceReferenceDate
+                                    let movedEnough: Bool = {
+                                        guard let last = lastSpawnPos
+                                        else { return true }
+                                        let dx = center.x - last.x
+                                        let dy = center.y - last.y
+                                        return dx * dx + dy * dy >= 36
+                                    }()
+                                    if movedEnough {
+                                        lastSpawnPos = center
+                                        particles.removeAll {
+                                            now - $0.birth > $0.life
+                                        }
+                                        for _ in 0..<3 {
+                                            particles.append(Particle(
+                                                pos: CGPoint(
+                                                    x: center.x + CGFloat
+                                                        .random(in: -0.36...0.36)
+                                                        * cardWidth,
+                                                    y: center.y + CGFloat
+                                                        .random(in: -0.36...0.36)
+                                                        * cardWidth),
+                                                vel: CGVector(
+                                                    dx: CGFloat
+                                                        .random(in: -14...14),
+                                                    dy: CGFloat
+                                                        .random(in: -26...2)),
+                                                birth: now,
+                                                life: Double
+                                                    .random(in: 0.65...1.1),
+                                                radius: CGFloat
+                                                    .random(in: 1.8...4.2)))
+                                        }
+                                        if particles.count > 240 {
+                                            particles.removeFirst(
+                                                particles.count - 240)
+                                        }
+                                    }
                                 }
                                 .onEnded { _ in
                                     dragging = nil
+                                    lastSpawnPos = nil
                                     withAnimation(.spring(response: 0.55,
                                                           dampingFraction: 0.72)) {
                                         dragOffsets[index] = .zero
                                     }
                                 })
                 }
+
+                // 金色粒子层：最上层绘制、不拦截触摸，
+                // 松手后按寿命自然淡出
+                Canvas { context, _ in
+                    let now = timeline.date.timeIntervalSinceReferenceDate
+                    for particle in particles {
+                        let age = now - particle.birth
+                        guard age >= 0, age < particle.life else { continue }
+                        let progress = age / particle.life
+                        let alpha = (1 - progress) * (1 - progress)
+                        let center = CGPoint(
+                            x: particle.pos.x
+                                + particle.vel.dx * CGFloat(age),
+                            y: particle.pos.y
+                                + particle.vel.dy * CGFloat(age)
+                                + 18 * CGFloat(age * age))
+                        let radius = particle.radius
+                            * CGFloat(1 - progress * 0.55)
+                        let glow = CGRect(
+                            x: center.x - radius * 2.4,
+                            y: center.y - radius * 2.4,
+                            width: radius * 4.8, height: radius * 4.8)
+                        context.fill(
+                            Path(ellipseIn: glow),
+                            with: .color(Theme.gold.opacity(alpha * 0.30)))
+                        let core = CGRect(
+                            x: center.x - radius, y: center.y - radius,
+                            width: radius * 2, height: radius * 2)
+                        context.fill(
+                            Path(ellipseIn: core),
+                            with: .color(Theme.goldLight.opacity(alpha)))
+                    }
+                }
+                .allowsHitTesting(false)
             }
         }
     }

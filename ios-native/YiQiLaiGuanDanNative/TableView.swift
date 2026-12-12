@@ -24,59 +24,82 @@ struct TableView: View {
     private var scaleFactor: CGFloat { CGFloat(settings.scale) / 100.0 }
 
     var body: some View {
+        // GeometryReader 不忽略安全区：geo.size 即安全区尺寸（已扣除
+        // 横屏灵动岛与 Home 指示条，岛在左或右都对称处理），
+        // 所有内容坐标都在安全区内；只有背景层铺满全屏。
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
             let landscape = w > h
-            let cardW: CGFloat = landscape ? min(58, max(44, w / 15.5))
+            let margin: CGFloat = 12
+            let cardW: CGFloat = landscape ? min(58, max(46, w / 14.3))
                                            : min(50, max(38, w / 11.5))
-            let handH: CGFloat = cardW * 1.42 + 30
+            // 手牌区高度含分组堆叠空间与底部标签，不溢出、不贴边
+            let handH: CGFloat = cardW * 1.42 + 60
+            let handTop = h - 4 - handH
+
+            // 操作按钮排默认位置与拖动钳制（始终留在安全区内）
+            let actionHalfW: CGFloat = 152 * scaleFactor
+            let actionDefault = CGPoint(x: w - margin - actionHalfW,
+                                        y: landscape ? handTop - 52
+                                                     : handTop - 152)
+            let actionPos = CGPoint(
+                x: min(max(actionDefault.x + CGFloat(actionOffsetX) + actionDrag.width,
+                           margin + actionHalfW),
+                       w - margin - actionHalfW),
+                y: min(max(actionDefault.y + CGFloat(actionOffsetY) + actionDrag.height,
+                           96),
+                       handTop - 42))
 
             ZStack {
                 background
                     .onTapGesture { vm.clearSelection() }
 
+                // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘
                 levelPanel
-                    .position(x: 86, y: 52)
+                    .position(x: margin + 88, y: 64)
                 topRightButtons
-                    .position(x: w - 148, y: 34)
+                    .position(x: w - margin - 156,
+                              y: landscape ? 30 : 92)
 
-                // 四家座位
-                seatBadge(seat: 2).position(x: w / 2, y: 46)
-                seatBadge(seat: 1).position(x: 62, y: h * 0.40)
-                seatBadge(seat: 3).position(x: w - 62, y: h * 0.40)
-                seatBadge(seat: 0).position(x: 62, y: h - handH - 34)
+                // 四家座位（左右徽章离开岛与边缘）
+                seatBadge(seat: 2).position(x: w / 2, y: 34)
+                seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34)
+                seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34)
+                seatBadge(seat: 0).position(x: margin + 56, y: handTop - 34)
 
                 // 气泡
-                bubbleView(seat: 2).position(x: w / 2, y: 92)
-                bubbleView(seat: 1).position(x: 128, y: h * 0.40 - 44)
-                bubbleView(seat: 3).position(x: w - 128, y: h * 0.40 - 44)
-                bubbleView(seat: 0).position(x: 140, y: h - handH - 66)
+                bubbleView(seat: 2).position(x: w / 2, y: 74)
+                bubbleView(seat: 1).position(x: margin + 138, y: h * 0.34 - 42)
+                bubbleView(seat: 3).position(x: w - margin - 138, y: h * 0.34 - 42)
+                bubbleView(seat: 0).position(x: margin + 218, y: handTop - 34)
 
                 // 各座位最近出牌
-                playedZone(seat: 2).position(x: w / 2, y: h * 0.27)
-                playedZone(seat: 1).position(x: w * 0.25, y: h * 0.42)
-                playedZone(seat: 3).position(x: w * 0.75, y: h * 0.42)
-                playedZone(seat: 0).position(x: w / 2, y: h - handH - 52)
+                playedZone(seat: 2).position(x: w / 2, y: h * 0.29)
+                playedZone(seat: 1).position(x: w * 0.27, y: h * 0.38)
+                playedZone(seat: 3).position(x: w * 0.73, y: h * 0.38)
+                playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 58)
 
                 if !vm.message.isEmpty {
-                    messagePill.position(x: w / 2, y: h * 0.52)
+                    messagePill.position(x: w / 2 + 30, y: h * 0.44)
                 }
 
                 if vm.phase == .playing {
-                    clockView.position(clockPosition(w: w, h: h, handH: handH))
+                    clockView.position(clockPosition(w: w, h: h, handTop: handTop))
                 }
 
                 bottomControls
-                    .position(x: 168, y: h - handH - 96)
+                    .position(x: margin + 160, y: handTop - 82)
 
-                actionCluster
-                    .position(x: w - 150 + CGFloat(actionOffsetX) + actionDrag.width,
-                              y: h - handH - 58 + CGFloat(actionOffsetY) + actionDrag.height)
+                actionCluster(defaultPos: actionDefault,
+                              minX: margin + actionHalfW,
+                              maxX: w - margin - actionHalfW,
+                              minY: 96, maxY: handTop - 42)
+                    .position(actionPos)
 
-                handArea(width: w, cardW: cardW)
+                handArea(width: w, cardW: cardW, handH: handH)
                     .frame(width: w, height: handH)
-                    .position(x: w / 2, y: h - handH / 2)
+                    .position(x: w / 2, y: handTop + handH / 2)
 
                 if !vm.bombFx.isEmpty {
                     bombFxView.position(x: w / 2, y: h * 0.38)
@@ -86,7 +109,9 @@ struct TableView: View {
                     dealingOverlay(w: w, h: h)
                 }
                 if vm.phase == .tribute && !vm.tributeNote.isEmpty {
-                    tributePanel.position(x: w / 2, y: h * 0.44)
+                    tributePanel
+                        .frame(maxWidth: min(520, w - 48))
+                        .position(x: w / 2, y: h * 0.44)
                 }
                 if vm.phase == .settlement {
                     settlementOverlay(w: w, h: h)
@@ -187,15 +212,15 @@ struct TableView: View {
 
     private var messagePill: some View {
         Text(vm.message)
-            .font(.system(size: 14.5, weight: .bold))
+            .font(.system(size: 13.5, weight: .bold))
             .foregroundStyle(Theme.cream)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .background(Color.black.opacity(0.45), in: Capsule())
             .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.55), lineWidth: 1))
             .lineLimit(2)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: 460)
+            .frame(maxWidth: 420)
             .allowsHitTesting(false)
     }
 
@@ -285,12 +310,12 @@ struct TableView: View {
         }
     }
 
-    private func clockPosition(w: CGFloat, h: CGFloat, handH: CGFloat) -> CGPoint {
+    private func clockPosition(w: CGFloat, h: CGFloat, handTop: CGFloat) -> CGPoint {
         switch vm.currentSeat {
-        case 1: return CGPoint(x: 128, y: h * 0.40)
-        case 2: return CGPoint(x: w / 2 + 108, y: 46)
-        case 3: return CGPoint(x: w - 128, y: h * 0.40)
-        default: return CGPoint(x: 140, y: h - handH - 34)
+        case 1: return CGPoint(x: 150, y: h * 0.34)
+        case 2: return CGPoint(x: w / 2 + 104, y: 34)
+        case 3: return CGPoint(x: w - 150, y: h * 0.34)
+        default: return CGPoint(x: 150, y: handTop - 34)
         }
     }
 
@@ -388,7 +413,9 @@ struct TableView: View {
         return last.seat != 0
     }
 
-    private var actionCluster: some View {
+    private func actionCluster(defaultPos: CGPoint,
+                               minX: CGFloat, maxX: CGFloat,
+                               minY: CGFloat, maxY: CGFloat) -> some View {
         VStack(spacing: 4) {
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 13, weight: .bold))
@@ -401,8 +428,15 @@ struct TableView: View {
                     DragGesture()
                         .onChanged { value in actionDrag = value.translation }
                         .onEnded { value in
-                            actionOffsetX += Double(value.translation.width)
-                            actionOffsetY += Double(value.translation.height)
+                            // 存入前先钳制到安全区内，避免拖出屏幕后回不来
+                            let targetX = defaultPos.x + CGFloat(actionOffsetX)
+                                + value.translation.width
+                            let targetY = defaultPos.y + CGFloat(actionOffsetY)
+                                + value.translation.height
+                            actionOffsetX = Double(min(max(targetX, minX), maxX)
+                                                   - defaultPos.x)
+                            actionOffsetY = Double(min(max(targetY, minY), maxY)
+                                                   - defaultPos.y)
                             actionDrag = .zero
                         })
             HStack(spacing: 10) {
@@ -440,9 +474,9 @@ struct TableView: View {
                 vm.setTrustee(!vm.trustee)
             } label: {
                 Text(vm.trustee ? "恢复" : "托管")
-                    .font(.system(size: 15, weight: .bold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
+                    .font(.system(size: 14.5, weight: .bold))
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 8)
             }
             .buttonStyle(NavyGoldButtonStyle(prominent: vm.trustee))
 
@@ -451,9 +485,9 @@ struct TableView: View {
                 vm.sortToggle()
             } label: {
                 Text(vm.grouped ? "还原" : "理牌")
-                    .font(.system(size: 15, weight: .bold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
+                    .font(.system(size: 14.5, weight: .bold))
+                    .padding(.horizontal, 15)
+                    .padding(.vertical, 8)
             }
             .buttonStyle(NavyGoldButtonStyle())
 
@@ -475,7 +509,7 @@ struct TableView: View {
                 .font(.system(size: 19, weight: .bold))
                 .foregroundStyle(red ? Color(red: 1.0, green: 0.42, blue: 0.48)
                                      : Theme.cream)
-                .frame(width: 40, height: 40)
+                .frame(width: 36, height: 36)
         }
         .buttonStyle(NavyGoldButtonStyle())
         .disabled(!vm.isPlayerTurn || vm.trustee)
@@ -489,18 +523,18 @@ struct TableView: View {
     }
 
     @ViewBuilder
-    private func handArea(width: CGFloat, cardW: CGFloat) -> some View {
+    private func handArea(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
         if vm.grouped {
-            groupedHand(width: width, cardW: cardW)
+            groupedHand(width: width, cardW: cardW, handH: handH)
         } else {
-            normalHand(width: width, cardW: cardW)
+            normalHand(width: width, cardW: cardW, handH: handH)
         }
     }
 
-    private func normalHand(width: CGFloat, cardW: CGFloat) -> some View {
+    private func normalHand(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
         let hand = myHand
         let n = hand.count
-        let avail = width - 28
+        let avail = width - 24
         let step: CGFloat = n > 1
             ? min(cardW * 0.64, (avail - cardW) / CGFloat(n - 1))
             : 0
@@ -514,7 +548,7 @@ struct TableView: View {
                 CardView(card: card, width: cardW, selected: isSel,
                          levelRank: vm.roundLevel)
                     .position(x: startX + CGFloat(index) * step + cardW / 2,
-                              y: cardW * 0.71 + 22 - (isSel ? 16 : 0))
+                              y: handH - 6 - cardW * 0.71 - (isSel ? 12 : 0))
                     .animation(.easeOut(duration: 0.14), value: isSel)
             }
         }
@@ -541,10 +575,15 @@ struct TableView: View {
 
     /// 一键理分组显示（简化版）：按点数分列，同点数竖向叠放，
     /// 列底小标签标牌型（炸弹/三张/对子/单张/王）。点按切换选中。
-    private func groupedHand(width: CGFloat, cardW: CGFloat) -> some View {
+    private func groupedHand(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
         let groups = groupedColumns()
         let cols = max(groups.count, 1)
-        let avail = width - 28
+        let avail = width - 24
+        // 堆叠偏移随最高列自适应：总堆叠高度封顶 30pt（牌面尺寸不变），
+        // 炸弹列再高也不冲出牌桌、不压住上方徽章与按钮
+        let maxRows = max(groups.map { $0.cards.count }.max() ?? 1, 1)
+        let rowStep: CGFloat = maxRows > 1
+            ? min(12, 30 / CGFloat(maxRows - 1)) : 0
         let step: CGFloat = cols > 1
             ? min(cardW * 0.92, (avail - cardW) / CGFloat(cols - 1))
             : 0
@@ -558,12 +597,12 @@ struct TableView: View {
                 let cx = startX + CGFloat(colIndex) * step + cardW / 2
                 ForEach(Array(group.cards.enumerated()), id: \.offset) { row, card in
                     let isSel = vm.selected.contains(card.id)
-                    // 列底对齐、向上叠放，炸弹列再高也不会溢出屏幕底部
-                    let baseY = cardW * 0.71 + 18
-                    let rowY = baseY - CGFloat(group.cards.count - 1 - row) * 14
+                    // 列底对齐、向上叠放，底部给标签留位
+                    let baseY = handH - 20 - cardW * 0.71
+                    let rowY = baseY - CGFloat(group.cards.count - 1 - row) * rowStep
                     CardView(card: card, width: cardW, selected: isSel,
                              levelRank: vm.roundLevel)
-                        .position(x: cx, y: rowY - (isSel ? 10 : 0))
+                        .position(x: cx, y: rowY - (isSel ? 6 : 0))
                         .onTapGesture {
                             guard !vm.trustee else { return }
                             vm.toggleSelect(card)
@@ -578,7 +617,7 @@ struct TableView: View {
                     .background(Color.black.opacity(0.45), in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.5),
                                                     lineWidth: 0.8))
-                    .position(x: cx, y: cardW * 1.42 + 20)
+                    .position(x: cx, y: handH - 9)
             }
         }
     }
@@ -650,10 +689,10 @@ struct TableView: View {
 
     private func dealTarget(seat: Int, w: CGFloat, h: CGFloat) -> CGPoint {
         switch seat {
-        case 1: return CGPoint(x: 70, y: h * 0.40)
-        case 2: return CGPoint(x: w / 2, y: 56)
-        case 3: return CGPoint(x: w - 70, y: h * 0.40)
-        default: return CGPoint(x: w / 2, y: h - 70)
+        case 1: return CGPoint(x: 84, y: h * 0.34)
+        case 2: return CGPoint(x: w / 2, y: 48)
+        case 3: return CGPoint(x: w - 84, y: h * 0.34)
+        default: return CGPoint(x: w / 2, y: h - 80)
         }
     }
 

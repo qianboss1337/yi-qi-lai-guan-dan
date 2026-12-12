@@ -40,7 +40,7 @@ struct ContentView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(Color.black.opacity(0.45), in: Capsule())
-                                .padding(.leading, 10)
+                                .padding(.leading, 12)
                                 .padding(.top, 6)
                             Spacer()
                         }
@@ -82,7 +82,8 @@ struct ContentView: View {
                 fpsMeter.setEnabled(enabled)
             }
         }
-        .ignoresSafeArea()
+        // 内容层尊重安全区（横屏灵动岛/Home 指示条不遮挡），
+        // 只有各页背景层 ignoresSafeArea 铺满全屏。
         .statusBarHidden(true)
     }
 }
@@ -240,7 +241,7 @@ struct RulesView: View {
                     .padding(.bottom, 16)
                     .padding(.top, 8)
                 }
-                .frame(maxWidth: min(720, geo.size.width - 40))
+                .frame(maxWidth: min(720, geo.size.width - 48))
                 .frame(maxHeight: geo.size.height - 36)
                 .background(
                     LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
@@ -253,7 +254,7 @@ struct RulesView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
-        .ignoresSafeArea()
+        // 遮罩铺满全屏，规则面板留在安全区内
     }
 
     private var header: some View {
