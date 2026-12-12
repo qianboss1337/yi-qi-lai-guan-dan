@@ -475,7 +475,12 @@ enum CardImageCache {
     }
 
     private static func store(_ key: String, _ image: UIImage) {
-        cacheLock.lock(); store(key, image); cacheLock.unlock()
+        // v2.0.12 紧急修复：这里以前误写成递归调用 store(key, image)
+        // 自身，NSLock 非递归，后台预热线程第一次存图就在锁内
+        // 自我死锁并一直占着 cacheLock；点进对局时主线程在
+        // cached() 等同一把锁，画面全部卡住。必须写字典本身。
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        cache[key] = image
     }
 
     /// 启动时后台预渲染全部牌面/牌背/提示图（v2.0.11）：
