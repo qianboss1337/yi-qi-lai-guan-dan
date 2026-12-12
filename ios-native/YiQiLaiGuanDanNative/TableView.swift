@@ -54,15 +54,19 @@ struct TableView: View {
                 // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘
                 levelPanel
                     .position(x: margin + 88, y: 64)
+                    .zIndex(30)
                 topRightButtons
                     .position(x: w - margin - 156,
                               y: landscape ? 30 : 92)
+                    .zIndex(70)
 
                 // 四家座位（左右徽章离开岛与边缘）
-                seatBadge(seat: 2).position(x: w / 2, y: 34)
-                seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34)
-                seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34)
-                seatBadge(seat: 0).position(x: margin + 56, y: handTop - 34)
+                // 图层秩序（v2.0.27）：头像/倒计时/按钮/气泡永远
+                // 在手牌列之上，理牌列再高也不盖住它们
+                seatBadge(seat: 2).position(x: w / 2, y: 34).zIndex(40)
+                seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34).zIndex(40)
+                seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34).zIndex(40)
+                seatBadge(seat: 0).position(x: margin + 56, y: handTop - 34).zIndex(40)
 
                 // 气泡与各座位最近出牌：发牌期间整组不进视图树，
                 // 徽章计数低频更新触发重排时牌桌足够轻（v2.0.8 防掉帧）
@@ -70,25 +74,32 @@ struct TableView: View {
                     // 气泡锚点（v2.0.18 避让）：对家气泡移到徽章右下
                     // 空位，不再压右上角按钮排；自己气泡右移给倒计时
                     // 圆环让位；左右家气泡在徽章上方、倒计时上方。
-                    bubbleView(seat: 2).position(x: w / 2 + 122, y: 84)
-                    bubbleView(seat: 1).position(x: margin + 140, y: h * 0.34 - 44)
-                    bubbleView(seat: 3).position(x: w - margin - 140, y: h * 0.34 - 44)
-                    bubbleView(seat: 0).position(x: margin + 242, y: handTop - 34)
+                    bubbleView(seat: 2).position(x: w / 2 + 122, y: 84).zIndex(45)
+                    bubbleView(seat: 1).position(x: margin + 140, y: h * 0.34 - 44).zIndex(45)
+                    bubbleView(seat: 3).position(x: w - margin - 140, y: h * 0.34 - 44).zIndex(45)
+                    bubbleView(seat: 0).position(x: margin + 242, y: handTop - 34).zIndex(45)
 
-                    playedZone(seat: 2).position(x: w / 2, y: h * 0.31)
-                    playedZone(seat: 1).position(x: w * 0.29, y: h * 0.38)
-                    playedZone(seat: 3).position(x: w * 0.71, y: h * 0.38)
+                    playedZone(seat: 2).position(x: w / 2, y: h * 0.31).zIndex(10)
+                    playedZone(seat: 1).position(x: w * 0.29, y: h * 0.38).zIndex(10)
+                    playedZone(seat: 3).position(x: w * 0.71, y: h * 0.38).zIndex(10)
                     // 自己出牌区下移（v2.0.18）：与中央消息气泡拉开，
                     // 不再被提示气泡压住牌面/「不出」胶囊
-                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 50)
+                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 50).zIndex(10)
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
-                    messagePill.position(x: w / 2, y: h * 0.42)
+                    // 提示气泡避让（v2.0.27）：理牌后移到顶部中央
+                    // （对家徽章下方、出牌区上方），不压牌列；
+                    // 未理牌保持中央。图层在手牌之上。
+                    messagePill
+                        .position(x: w / 2,
+                                  y: vm.grouped ? 74 : h * 0.42)
+                        .zIndex(80)
                 }
 
                 if vm.phase == .playing {
                     clockView.position(clockPosition(w: w, h: h, handTop: handTop))
+                        .zIndex(50)
                 }
 
                 // 操作区与真实手牌始终在视图树里，发牌期间仅透明+
@@ -97,10 +108,13 @@ struct TableView: View {
                 // 现在创建成本在进桌时付清，结束帧只是改透明度。
                 // opacity 0 的图层不参与 GPU 合成，不增加发牌负担。
                 if extrasReady {
-                    // 理牌列式布局向上延伸（v2.0.22）：手牌区加高、
-                    // 底边不变，列顶可伸到操作区下方；手牌先入
-                    // ZStack，操作按钮压在其上不被遮挡/抢触摸。
-                    let groupedExtra: CGFloat = vm.grouped ? 118 : 0
+                    // 理牌列高封顶（v2.0.27 重新设计）：手牌区只
+                    // 向上延伸 54，列顶最高到 handTop-50，位于
+                    // 托管/还原/花色按钮行下沿（约 handTop-63）
+                    // 之下，绝不顶到按钮/头像/倒计时；列内步距
+                    // 在 groupedHand 里按此高度自适应压缩。
+                    // 手牌图层 zIndex 20，低于全部 UI 元素。
+                    let groupedExtra: CGFloat = vm.grouped ? 54 : 0
                     handArea(width: w, cardW: cardW,
                              handH: handH + groupedExtra)
                         .frame(width: w, height: handH + groupedExtra)
@@ -109,11 +123,13 @@ struct TableView: View {
                                       + (handH + groupedExtra) / 2)
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
+                        .zIndex(20)
 
                     bottomControls
                         .position(x: margin + 160, y: handTop - 82)
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
+                        .zIndex(60)
 
                     // 按钮排是独立视图（v2.0.18）：拖动状态只在它
                     // 内部，拖动只更新它自己的 offset 变换，不再
@@ -134,6 +150,7 @@ struct TableView: View {
                         .equatable()
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
+                        .zIndex(70)
 
                 }
 
@@ -724,8 +741,14 @@ struct TableView: View {
         let groups = vm.groupedGroups.isEmpty
             ? myHand.map { [$0] } : vm.groupedGroups
         let cols = max(groups.count, 1)
-        let avail = width - 24
         let cardH = cardW * 1.42
+        // 左侧净空（v2.0.27）：横屏时牌列区从 x=196 起，
+        // 给自己头像（右缘约 124）+ 倒计时（右缘约 184）
+        // 预留净空，牌列靠拢居中于净空右侧区域，
+        // 不侵入头像/倒计时区；列太多时靠收间距/叠列塞进
+        // 该区域，实在塞不下才向左溢出（图层仍在 UI 之下）。
+        let leftReserve: CGFloat = width > 600 ? 196 : 12
+        let avail = width - 12 - leftReserve
         // 列间距（v2.0.23，Hayden 要求理牌后牌都靠一起）：
         // 列与列紧贴（固定小间距 3）整排居中，不再分散铺满
         // 留大空隙；列太多放不下时才收间距甚至轻微叠列，
@@ -738,21 +761,26 @@ struct TableView: View {
         }
         let totalW = CGFloat(cols) * cardW + CGFloat(max(0, cols - 1)) * gap
         var groupX: [CGFloat] = []
-        var cursor = (width - totalW) / 2
+        var cursor = leftReserve + (avail - totalW) / 2
         for _ in groups {
             groupX.append(cursor)
             cursor += cardW + gap
         }
         let groupWidths = groups.map { _ in cardW }
-        // 纵向叠放步距：理想露出点数+花色角标（约 0.52 倍牌宽），
-        // 最高列超出手牌区时收步距（最小 13，至少露点数）
+        // 纵向叠放步距自适应压缩（v2.0.27 列高封顶）：
+        // 理想步距约 0.46 倍牌宽（露点数+花色角标）；
+        // 最高列（含选中上移 8）顶部封顶在手牌区顶下 4
+        // （即 handTop-50，托管按钮行下沿之下），张数越多
+        // 步距越小（5 张约 24、6 张约 19、7 张约 16，
+        // 至少露点数），手牌大小不缩小、无下限突破封顶。
         let maxCount = groups.map { $0.count }.max() ?? 1
         let bottomY = handH - 6
-        let availH = handH - 10
-        var stepY: CGFloat = cardW * 0.52
+        let raise: CGFloat = 8
+        var stepY: CGFloat = cardW * 0.46
         if maxCount > 1 {
-            stepY = min(stepY, (availH - cardH) / CGFloat(maxCount - 1))
-            stepY = max(13, stepY)
+            let capH = handH - 10 - raise
+            stepY = min(stepY, (capH - cardH) / CGFloat(maxCount - 1))
+            stepY = max(6, stepY)
         }
         let baseY = bottomY - cardH / 2   // 底牌中心 y
         return ZStack {
@@ -767,7 +795,7 @@ struct TableView: View {
                         .equatable()
                         .position(x: gx + cardW / 2,
                                   y: baseY - CGFloat(row) * stepY
-                                      - (isSel ? 12 : 0))
+                                      - (isSel ? raise : 0))
                         // 下面的牌压住上面的牌（底牌在最上层）
                         .zIndex(Double(colIndex * 16 + (group.count - row)))
                         .animation(.easeOut(duration: 0.14), value: isSel)
@@ -792,7 +820,7 @@ struct TableView: View {
                         .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
                         .position(x: gx + 9.5,
                                   y: bottomY - tagH / 2 - 3
-                                      - (bottomSel ? 12 : 0))
+                                      - (bottomSel ? raise : 0))
                         .zIndex(500 + Double(colIndex))
                         .animation(.easeOut(duration: 0.14), value: bottomSel)
                         .allowsHitTesting(false)
@@ -827,7 +855,7 @@ struct TableView: View {
                     let colTop = bottomY - cardH
                         - CGFloat(max(groups[col].count - 1, 0)) * stepY
                         - (groups[col].allSatisfy {
-                            vm.selected.contains($0.id) } ? 12 : 0)
+                            vm.selected.contains($0.id) } ? raise : 0)
                     guard value.location.y >= colTop - 3,
                           value.location.y <= bottomY + 3 else {
                         if isFirstEvent {
