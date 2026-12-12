@@ -85,25 +85,52 @@ final class SoundManager: NSObject {
 
     // 发牌专用音效：预合成缓存，快速连发时不反复生成 WAV。
     // 嗖（牌飞出）+ 啪（落桌轻响），音量克制，遵守音效开关。
-    private var dealWhooshData: Data?
-    private var dealLandData: Data?
+    private var dealWhooshPlayers: [AVAudioPlayer] = []
+    private var dealLandPlayers: [AVAudioPlayer] = []
+    private var dealWhooshIndex = 0
+    private var dealLandIndex = 0
+
+    /// 启动时预热：预合成发牌音效并预建播放器池，发牌连发时
+    /// 不在主线程反复新建 AVAudioPlayer/prepareToPlay（掉帧元凶之一）。
+    func prepareDealSounds() {
+        if dealWhooshPlayers.isEmpty {
+            let data = Self.makeNoiseData(duration: 0.11, volume: 0.13,
+                                          lowpass: 0.16)
+            dealWhooshPlayers = (0..<3).compactMap { _ in
+                let player = try? AVAudioPlayer(data: data)
+                player?.prepareToPlay()
+                return player
+            }
+        }
+        if dealLandPlayers.isEmpty {
+            let data = Self.makeNoiseData(duration: 0.045, volume: 0.12,
+                                          lowpass: 0.55)
+            dealLandPlayers = (0..<3).compactMap { _ in
+                let player = try? AVAudioPlayer(data: data)
+                player?.prepareToPlay()
+                return player
+            }
+        }
+    }
 
     func dealWhoosh() {
         guard sfxOn else { return }
-        if dealWhooshData == nil {
-            dealWhooshData = Self.makeNoiseData(duration: 0.11, volume: 0.13,
-                                                lowpass: 0.16)
-        }
-        if let data = dealWhooshData { play(data: data) }
+        if dealWhooshPlayers.isEmpty { prepareDealSounds() }
+        guard !dealWhooshPlayers.isEmpty else { return }
+        let player = dealWhooshPlayers[dealWhooshIndex % dealWhooshPlayers.count]
+        dealWhooshIndex += 1
+        player.currentTime = 0
+        player.play()
     }
 
     func dealLand() {
         guard sfxOn else { return }
-        if dealLandData == nil {
-            dealLandData = Self.makeNoiseData(duration: 0.045, volume: 0.12,
-                                              lowpass: 0.55)
-        }
-        if let data = dealLandData { play(data: data) }
+        if dealLandPlayers.isEmpty { prepareDealSounds() }
+        guard !dealLandPlayers.isEmpty else { return }
+        let player = dealLandPlayers[dealLandIndex % dealLandPlayers.count]
+        dealLandIndex += 1
+        player.currentTime = 0
+        player.play()
     }
 
     private static func makeNoiseData(duration: Double, volume: Double,

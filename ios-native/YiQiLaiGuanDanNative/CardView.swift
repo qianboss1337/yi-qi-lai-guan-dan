@@ -70,7 +70,7 @@ enum JokerImage {
 
 /// 通用牌面（不依赖 Card 构造方式，首页漂浮牌也用它）。
 /// joker: 0 普通牌 / 1 小王 / 2 大王。levelBadge: 级牌或逢人配角标文字。
-struct CardFaceView: View {
+struct CardFaceView: View, Equatable {
     var rankText: String
     var suitText: String
     var isRed: Bool
@@ -78,6 +78,9 @@ struct CardFaceView: View {
     var width: CGFloat = 54
     var selected: Bool = false
     var levelBadge: String? = nil
+    /// 轻量模式（发牌动画用）：纯色填充、无阴影，避免每帧
+    /// 大量移动牌的离屏阴影/渐变重绘造成掉帧。
+    var flat: Bool = false
 
     private var height: CGFloat { width * 1.42 }
     private var ink: Color { isRed ? Theme.cardRed : Theme.cardBlack }
@@ -86,9 +89,11 @@ struct CardFaceView: View {
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: cornerRadius)
-                .fill(LinearGradient(colors: [Color.white,
-                                              Color(red: 0.96, green: 0.94, blue: 0.88)],
-                                     startPoint: .top, endPoint: .bottom))
+                .fill(flat ? AnyShapeStyle(Color.white)
+                           : AnyShapeStyle(LinearGradient(
+                                colors: [Color.white,
+                                         Color(red: 0.96, green: 0.94, blue: 0.88)],
+                                startPoint: .top, endPoint: .bottom)))
             if joker != 0 {
                 jokerFace
             } else {
@@ -112,8 +117,10 @@ struct CardFaceView: View {
             RoundedRectangle(cornerRadius: cornerRadius)
                 .strokeBorder(selected ? Theme.gold : Color.black.opacity(0.25),
                               lineWidth: selected ? 2.4 : 0.8))
-        .shadow(color: selected ? Theme.gold.opacity(0.65) : .black.opacity(0.4),
-                radius: selected ? 7 : 3, y: 2)
+        .shadow(color: flat ? .clear
+                            : (selected ? Theme.gold.opacity(0.65)
+                                        : .black.opacity(0.4)),
+                radius: flat ? 0 : (selected ? 7 : 3), y: flat ? 0 : 2)
     }
 
     private var normalFace: some View {
@@ -173,11 +180,12 @@ struct CardFaceView: View {
 
 /// 单张牌视图。levelRank 为本局级牌点数（2...14），用于角标：
 /// 红桃级牌 = 逢人配，其余级牌标「级」。
-struct CardView: View {
+struct CardView: View, Equatable {
     var card: Card
     var width: CGFloat = 54
     var selected: Bool = false
     var levelRank: Int? = nil
+    var flat: Bool = false
 
     private var badge: String? {
         guard let level = levelRank, card.joker == 0, card.rank == level else {
@@ -193,20 +201,25 @@ struct CardView: View {
                      joker: card.joker,
                      width: width,
                      selected: selected,
-                     levelBadge: badge)
+                     levelBadge: badge,
+                     flat: flat)
     }
 }
 
 /// 牌背：深蓝底金边菱形纹。
-struct CardBackView: View {
+struct CardBackView: View, Equatable {
     var width: CGFloat = 34
+    var flat: Bool = false
     private var height: CGFloat { width * 1.42 }
 
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: max(3, width * 0.12))
-                .fill(LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(flat ? AnyShapeStyle(Theme.navy)
+                           : AnyShapeStyle(LinearGradient(
+                                colors: [Theme.navyLight, Theme.navyDeep],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing)))
             RoundedRectangle(cornerRadius: max(2, width * 0.09))
                 .strokeBorder(Theme.gold.opacity(0.85), lineWidth: 1.1)
                 .padding(width * 0.09)
@@ -218,6 +231,7 @@ struct CardBackView: View {
         .overlay(
             RoundedRectangle(cornerRadius: max(3, width * 0.12))
                 .strokeBorder(Color.black.opacity(0.35), lineWidth: 0.8))
-        .shadow(color: .black.opacity(0.4), radius: 2.5, y: 1.5)
+        .shadow(color: flat ? .clear : .black.opacity(0.4),
+                radius: flat ? 0 : 2.5, y: flat ? 0 : 1.5)
     }
 }

@@ -107,11 +107,14 @@ struct TableView: View {
                     .animation(.easeInOut(duration: 0.35),
                                value: vm.phase == .dealing)
 
-                handArea(width: w, cardW: cardW, handH: handH)
-                    .frame(width: w, height: handH)
-                    .position(x: w / 2, y: handTop + handH / 2)
-                    .opacity(vm.phase == .dealing ? 0 : 1)
-                    .allowsHitTesting(vm.phase != .dealing)
+                // 发牌期间不渲染真实手牌（27 张带阴影牌面在发牌层
+                // 下方参与合成是掉帧元凶之一）；发牌层落点与真实
+                // 手牌一致，播完切换无缝。
+                if vm.phase != .dealing {
+                    handArea(width: w, cardW: cardW, handH: handH)
+                        .frame(width: w, height: handH)
+                        .position(x: w / 2, y: handTop + handH / 2)
+                }
 
                 if !vm.bombFx.isEmpty {
                     bombFxView.position(x: w / 2, y: h * 0.38)
@@ -823,6 +826,18 @@ private struct DealOverlayView: View {
         }
     }
 
+    /// 当前需要渲染的发牌手：已开始发出的；三家的牌落摞后
+    /// 由牌摞接管显示、不再渲染飞行牌；自己的牌落入底排后保留。
+    private func activeEmissions(elapsed: Double) -> [Int] {
+        (0..<DealTiming.emissions).filter { emission in
+            let start = DealTiming.startDelay
+                + Double(emission) * DealTiming.emitInterval
+            guard elapsed >= start else { return false }
+            if emission % 4 == 0 { return true }
+            return elapsed < start + DealTiming.flightDuration + 0.04
+        }
+    }
+
     private func deckPosition(w: CGFloat, h: CGFloat) -> CGPoint {
         CGPoint(x: w / 2, y: h * 0.40)
     }
@@ -853,8 +868,10 @@ private struct DealOverlayView: View {
 
                 deckView(elapsed: elapsed, w: w, h: h)
 
-                // 飞行中的牌 + 自己已落入底排的手牌
-                ForEach(0..<DealTiming.emissions, id: \.self) { emission in
+                // 飞行中的牌 + 自己已落入底排的手牌。
+                // 每帧先按时间窗过滤（整数运算），未开始/已落摞的
+                // 不建视图，避免 120Hz 下全量重建 56 手牌视图。
+                ForEach(activeEmissions(elapsed: elapsed), id: \.self) { emission in
                     dealFlightView(emission: emission, elapsed: elapsed,
                                    w: w, h: h, cardW: cardW,
                                    handTop: handTop, handH: handH)
@@ -913,7 +930,7 @@ private struct DealOverlayView: View {
                     .scaleEffect(CGFloat(1 + 0.07 * sin(elapsed * 6)))
                     .opacity(0.75)
                 ForEach(0..<3, id: \.self) { i in
-                    CardBackView(width: 46)
+                    CardBackView(width: 46, flat: true).equatable()
                         .rotationEffect(.degrees(Double(i - 1) * 5))
                         .offset(x: CGFloat(i - 1) * 3, y: CGFloat(1 - i) * 3)
                 }
@@ -937,7 +954,7 @@ private struct DealOverlayView: View {
             ZStack {
                 ForEach(0..<backs, id: \.self) { i in
                     let offset = CGFloat(i) - CGFloat(backs - 1) / 2
-                    CardBackView(width: 36)
+                    CardBackView(width: 36, flat: true).equatable()
                         .rotationEffect(.degrees(seat == 1 ? -90
                                                  : (seat == 3 ? 90 : 0)))
                         .offset(x: seat == 2 ? offset * 2 : offset * 10,
@@ -1007,7 +1024,8 @@ private struct DealOverlayView: View {
                                        w: w, h: h, cardW: cardW,
                                        handTop: handTop, handH: handH)
             CardView(card: hand[index], width: cardW, selected: false,
-                     levelRank: vm.roundLevel)
+                     levelRank: vm.roundLevel, flat: true)
+                .equatable()
                 .rotationEffect(.degrees(layout.rotation))
                 .scaleEffect(layout.scale)
                 .position(layout.pos)
@@ -1083,7 +1101,8 @@ private struct DealOverlayView: View {
             let control = CGPoint(x: (deck.x + target.x) / 2,
                                   y: min(deck.y, target.y) - 52)
             let endRotation: CGFloat = seat == 1 ? -90 : (seat == 3 ? 90 : 0)
-            CardBackView(width: 36)
+            CardBackView(width: 36, flat: true)
+                .equatable()
                 .rotationEffect(.degrees(Double(lerp(-18, endRotation, e))))
                 .scaleEffect(lerp(0.80, 1.0, e)
                              + CGFloat(sin(p * Double.pi)) * 0.12)

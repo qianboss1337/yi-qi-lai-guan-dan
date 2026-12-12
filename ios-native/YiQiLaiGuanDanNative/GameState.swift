@@ -357,9 +357,6 @@ final class GameViewModel: ObservableObject {
         // 音效节流到每轮一次（嗖+落桌轻响），音量克制、遵守音效开关。
         let token = gameToken
         for emission in 0..<DealTiming.emissions {
-            let seat = emission % 4
-            let flightIndex = emission / 4
-            let pairCount = flightIndex < 13 ? 2 : 1
             let emitAt = DealTiming.startDelay
                 + Double(emission) * DealTiming.emitInterval
             let landAt = emitAt + DealTiming.flightDuration
@@ -375,10 +372,21 @@ final class GameViewModel: ObservableObject {
                     SoundManager.shared.dealLand()
                 }
             }
+        }
+        // 落牌计数按轮批量更新（14 次而非 56 次）：dealtCounts 是
+        // @Published，每次写入都会触发整张牌桌重排；逐手写入
+        // （每 24ms 一次）正是发牌掉帧的元凶之一。按轮更新时
+        // 四家徽章张数一起涨，肉眼无区别。
+        for round in 0..<14 {
+            let lastEmission = round * 4 + 3
+            let landAt = DealTiming.startDelay
+                + Double(lastEmission) * DealTiming.emitInterval
+                + DealTiming.flightDuration
+            let count = min(27, (round + 1) * 2)
             DispatchQueue.main.asyncAfter(deadline: .now() + landAt) { [weak self] in
                 guard let self = self, self.gameToken == token,
-                      self.phase == .dealing, seat < self.dealtCounts.count else { return }
-                self.dealtCounts[seat] = min(27, self.dealtCounts[seat] + pairCount)
+                      self.phase == .dealing else { return }
+                self.dealtCounts = [count, count, count, count]
             }
         }
         // 理牌滑入与级牌提示各一声轻响

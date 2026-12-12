@@ -83,7 +83,11 @@ struct ContentView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onAppear {
-                if landscape { seenLandscape = true }
+                if landscape {
+                    seenLandscape = true
+                    // 横屏打开直接锁定横屏，之后不再能转回竖屏
+                    AppDelegate.lockLandscape()
+                }
                 fpsMeter.setEnabled(settings.fps)
             }
             .onChange(of: landscape) { _, isLandscape in
@@ -91,6 +95,9 @@ struct ContentView: View {
                     withAnimation(.easeInOut(duration: 0.3)) {
                         seenLandscape = true
                     }
+                    // 首次转到横屏进入游戏后锁定横屏（左右都可），
+                    // 旋转提示随之永久退休，不再触发
+                    AppDelegate.lockLandscape()
                 }
             }
             .onChange(of: settings.fps) { _, enabled in
