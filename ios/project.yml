@@ -9,6 +9,12 @@ targets:
     platform: iOS
     sources:
       - path: YiQiLaiGuanDan
+    postBuildScripts:
+      - name: Ensure executable permission
+        script: |
+          chmod +x "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+          ls -l "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.qianboss1337.yiqilaiguandan
