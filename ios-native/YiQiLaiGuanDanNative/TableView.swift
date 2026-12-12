@@ -146,12 +146,31 @@ struct TableView: View {
                         .allowsHitTesting(false)
                 }
 
-                if vm.firstMarkSeat >= 0
-                    && (vm.phase == .tribute || vm.phase == .playing) {
-                    FirstMarkView()
-                        .position(firstMarkPosition(seat: vm.firstMarkSeat,
-                                                    w: w, h: h, handTop: handTop))
+                // 首出标记（v2.0.25）：牌桌右边精美动画徽章。
+                // 发牌期就进视图树、延迟到首出时刻（2.48 秒）弹跳
+                // 入场，与级牌提示时序一致；发牌结束切换到开打时
+                // 同一视图延续呼吸光晕，不重播、不跳变。首手
+                // 出/不出后 firstMarkSeat 清空，淡出消失。
+                Group {
+                    if vm.firstMarkSeat >= 0
+                        && vm.phase != .settlement {
+                        FirstMarkView(
+                            name: seatName(vm.firstMarkSeat),
+                            seat: vm.firstMarkSeat,
+                            appearDelay: vm.phase == .dealing
+                                ? max(0, DealTiming.firstMarkStart
+                                      - Date().timeIntervalSince(
+                                            vm.dealStartedAt))
+                                : 0)
+                        .id(vm.dealStartedAt)
+                        .position(firstMarkPosition(w: w, h: h))
+                        .transition(.opacity
+                            .combined(with: .scale(scale: 0.8))
+                            .combined(with: .offset(x: 24)))
+                    }
                 }
+                .animation(.easeOut(duration: 0.35),
+                           value: vm.firstMarkSeat)
                 if vm.phase == .dealing {
                     // Core Animation 硬件加速发牌层（DealAnimationView）：
                     // 动画由渲染服务器驱动，SwiftUI 不再逐帧重建牌视图
@@ -886,22 +905,14 @@ struct TableView: View {
     // 级牌提示与首出标记后状态机才衔接进贡/开打并启动倒计时。
     // 点按只防误触、不结束动画（Hayden 明确要求不可跳过）。
 
-    /// 首出标记位置：首出玩家出牌区居中。
-    private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
-                                   handTop: CGFloat) -> CGPoint {
-        // 锚定首出玩家面前的空位（v2.0.15 按截图调整）：不与花色/
-        // 托管按钮、消息气泡、倒计时、徽章重叠。玩家首出时放在
-        // 自己徽章右侧、手牌上方中央偏左的空位。
-        // v2.0.18 避让倒计时新锚点与气泡：左右家标记移到各自
-        // 出牌区上方空位，对家在徽章左下（气泡在右下、倒计时
-        // 在徽章左侧同一行），自己在中央偏左空位（倒计时在
-        // 徽章右侧、气泡再往右），互不重叠。
-        switch seat {
-        case 1: return CGPoint(x: w * 0.29, y: h * 0.38 - 64)
-        case 2: return CGPoint(x: w / 2 - 122, y: 84)
-        case 3: return CGPoint(x: w * 0.71, y: h * 0.38 - 64)
-        default: return CGPoint(x: w / 2 - 40, y: handTop - 34)
-        }
+    /// 首出标记位置（v2.0.25，Hayden 要求放到右边）：牌桌右边
+    /// 空位——右上角按钮排下方、右家徽章上方。徽章宽约 98，
+    /// 中心 x = w-64 时右缘留 15、安全区内；纵向中心 78，
+    /// 上不压按钮排（底约 48）、下不压右家徽章（顶约 107），
+    /// 左不压右家气泡（中心 w-152）、不挡出牌区/倒计时/按钮排。
+    /// 四座位首出都在这里显示，徽章内带首出玩家名与指向箭头。
+    private func firstMarkPosition(w: CGFloat, h: CGFloat) -> CGPoint {
+        CGPoint(x: w - 64, y: w > h ? 78 : 150)
     }
 
     private var tributePanel: some View {
@@ -1012,23 +1023,156 @@ struct AlarmLightView: View {
     }
 }
 
-/// 首出标记：金色发光胶囊，首手出/不出后消失。
+/// 首出标记（v2.0.25 精美动画版，Hayden 要求）：牌桌右边
+/// 深蓝金边徽章，带首出玩家名与指向其座位的箭头。
+/// 入场从右侧滑入弹跳缩放 + 金光扫过 + 金色粒子微光，
+/// 之后持续呼吸光晕脉冲；首手出/不出后由父视图淡出。
+/// 全部 SwiftUI 系统动画（GPU 合成），小视图不掉帧。
 struct FirstMarkView: View {
+    var name: String
+    var seat: Int
+    var appearDelay: Double = 0
+
+    @State private var entered = false
+    @State private var glow = false
+    @State private var shine = false
+
+    /// 箭头指向首出座位：右家在标记正下方，对家左上，
+    /// 左家正左，自己左下。
+    private var arrowIcon: String {
+        switch seat {
+        case 1: return "arrow.left"
+        case 2: return "arrow.up.left"
+        case 3: return "arrow.down"
+        default: return "arrow.down.left"
+        }
+    }
+
     var body: some View {
-        Text("首 出")
-            .font(.system(size: 16, weight: .black, design: .rounded))
-            .foregroundStyle(Color(red: 0.48, green: 0.24, blue: 0.0))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 7)
-            .background(LinearGradient(
-                colors: [Color(red: 1.0, green: 0.88, blue: 0.40),
-                         Color(red: 0.96, green: 0.65, blue: 0.10)],
-                startPoint: .top, endPoint: .bottom), in: Capsule())
-            .overlay(Capsule().strokeBorder(
-                Color(red: 1.0, green: 0.95, blue: 0.75), lineWidth: 2))
-            .shadow(color: Theme.gold.opacity(0.9), radius: 12)
+        badge
+            // 呼吸光晕（外层，与入场缩放互不打架）
+            .scaleEffect(glow ? 1.04 : 1.0)
+            .shadow(color: Theme.gold.opacity(glow ? 0.95 : 0.55),
+                    radius: glow ? 16 : 9)
             .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+            // 入场：右侧滑入 + 弹跳缩放 + 轻旋回正
+            .scaleEffect(entered ? 1.0 : 0.3)
+            .rotationEffect(.degrees(entered ? 0 : 8))
+            .offset(x: entered ? 0 : 52)
+            .opacity(entered ? 1 : 0)
+            .overlay(sparkles)
             .allowsHitTesting(false)
+            .onAppear {
+                withAnimation(.spring(response: 0.48,
+                                      dampingFraction: 0.55)
+                                .delay(appearDelay)) {
+                    entered = true
+                }
+                withAnimation(.easeInOut(duration: 1.05)
+                                .repeatForever(autoreverses: true)
+                                .delay(appearDelay + 0.45)) {
+                    glow = true
+                }
+                withAnimation(.linear(duration: 1.7)
+                                .repeatForever(autoreverses: false)
+                                .delay(appearDelay + 0.35)) {
+                    shine = true
+                }
+            }
+    }
+
+    private var badge: some View {
+        HStack(spacing: 7) {
+            ZStack {
+                Circle()
+                    .fill(Theme.goldGradient)
+                    .frame(width: 30, height: 30)
+                    .overlay(Circle().strokeBorder(
+                        Color(red: 1.0, green: 0.95, blue: 0.75),
+                        lineWidth: 1.4))
+                Image(systemName: arrowIcon)
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(Color(red: 0.35, green: 0.20,
+                                           blue: 0.0))
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("首 出")
+                    .font(.system(size: 17, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(Theme.goldGradient)
+                Text(name)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.cream.opacity(0.92))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .frame(width: 98)
+        .background(
+            LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
+                           startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16)
+            .strokeBorder(Theme.goldBorder, lineWidth: 1.8))
+        // 金光扫过：斜向高光带周期横扫徽章表面
+        .overlay(
+            LinearGradient(
+                colors: [.clear,
+                         Color.white.opacity(0.38),
+                         Theme.goldLight.opacity(0.30),
+                         .clear],
+                startPoint: .leading, endPoint: .trailing)
+            .frame(width: 44)
+            .rotationEffect(.degrees(18))
+            .offset(x: shine ? 78 : -78)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+    }
+
+    /// 徽章四周金色粒子微光：小星点错峰闪烁升腾。
+    private var sparkles: some View {
+        ZStack {
+            ForEach(0..<7, id: \.self) { i in
+                SparkleDot(delay: appearDelay + 0.3
+                           + Double(i) * 0.22)
+                    .offset(x: sparklePos(i).x, y: sparklePos(i).y)
+            }
+        }
+        .opacity(entered ? 1 : 0)
+    }
+
+    private func sparklePos(_ i: Int) -> CGPoint {
+        let pts: [CGPoint] = [
+            CGPoint(x: -52, y: -22), CGPoint(x: -30, y: -30),
+            CGPoint(x: 6, y: -32), CGPoint(x: 40, y: -26),
+            CGPoint(x: 54, y: -4), CGPoint(x: 34, y: 26),
+            CGPoint(x: -44, y: 24),
+        ]
+        return pts[i % pts.count]
+    }
+}
+
+/// 单个金色微光粒子：缩放+透明度错峰呼吸闪烁。
+private struct SparkleDot: View {
+    var delay: Double
+    @State private var twinkle = false
+
+    var body: some View {
+        Image(systemName: "sparkle")
+            .font(.system(size: 9, weight: .bold))
+            .foregroundStyle(Theme.goldLight)
+            .scaleEffect(twinkle ? 1.25 : 0.45)
+            .opacity(twinkle ? 1.0 : 0.15)
+            .shadow(color: Theme.gold.opacity(0.9), radius: 4)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.75)
+                                .repeatForever(autoreverses: true)
+                                .delay(delay)) {
+                    twinkle = true
+                }
+            }
     }
 }
 

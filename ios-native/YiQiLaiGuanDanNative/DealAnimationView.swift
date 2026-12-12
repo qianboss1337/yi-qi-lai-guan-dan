@@ -135,23 +135,9 @@ final class DealCanvasView: UIView {
                      keyTimes: [0, 0.24 / promptDur, 1],
                      begin: DealTiming.levelStart, duration: promptDur)
 
-        // 首出标记
-        if firstMarkSeat >= 0 {
-            let mark = imageLayer(CardImageCache.firstMark())
-            mark.position = firstMarkPosition(seat: firstMarkSeat,
-                                              w: w, h: h, handTop: handTop)
-            mark.zPosition = 220
-            layer.addSublayer(mark)
-            let dur = DealTiming.total - DealTiming.firstMarkStart
-            addKeyframes(mark, keyPath: "opacity",
-                         values: [0, 1, 1],
-                         keyTimes: [0, 0.24 / dur, 1],
-                         begin: DealTiming.firstMarkStart, duration: dur)
-            addKeyframes(mark, keyPath: "transform.scale",
-                         values: [0.6, 1.0, 1.0],
-                         keyTimes: [0, 0.24 / dur, 1],
-                         begin: DealTiming.firstMarkStart, duration: dur)
-        }
+        // 首出标记（v2.0.25）：改由 TableView 的 SwiftUI 精美
+        // 动画徽章在牌桌右边显示，延迟到 DealTiming.firstMarkStart
+        // 弹跳入场，发牌层不再画静态标记图，时序不变。
     }
 
     /// 飞牌：56 手顺时针连发（与 build() 分帧构建，见上）。
@@ -397,19 +383,6 @@ final class DealCanvasView: UIView {
         }
     }
 
-    private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
-                                   handTop: CGFloat) -> CGPoint {
-        // 锚定首出玩家面前的空位（v2.0.15 按截图调整）：不与花色/
-        // 托管按钮、消息气泡、倒计时、徽章重叠。玩家首出时放在
-        // 自己徽章右侧、手牌上方中央偏左的空位。
-        switch seat {
-        case 1: return CGPoint(x: w * 0.38, y: h * 0.38 + 70)
-        case 2: return CGPoint(x: w / 2 + 132, y: 82)
-        case 3: return CGPoint(x: w * 0.62, y: h * 0.38 + 70)
-        default: return CGPoint(x: 196, y: handTop - 34)
-        }
-    }
-
     /// 与 TableView.normalHand 完全一致的最终落点。
     private func ownFinalPosition(index: Int, handCount: Int, w: CGFloat,
                                   cardW: CGFloat, handTop: CGFloat,
@@ -540,7 +513,6 @@ enum CardImageCache {
             _ = back(width: 36)
             _ = back(width: 46)
             _ = dealingPill()
-            _ = firstMark()
             for rank in ["2", "3", "4", "5", "6", "7", "8", "9", "10",
                          "J", "Q", "K", "A"] {
                 _ = levelPrompt(rank)
@@ -778,38 +750,6 @@ enum CardImageCache {
                      at: CGPoint(x: 16, y: 6))
         }
         store("dealingPill", image)
-        return image
-    }
-
-    static func firstMark() -> UIImage {
-        if let cached = cached("firstMark") { return cached }
-        let font = roundedFont(16, .black)
-        let size = textSize("首 出", font: font)
-        let pillSize = CGSize(width: size.width + 36, height: size.height + 14)
-        let image = renderer(size: pillSize).image { ctx in
-            let rect = CGRect(origin: .zero, size: pillSize)
-            let path = UIBezierPath(roundedRect: rect,
-                                    cornerRadius: pillSize.height / 2)
-            ctx.cgContext.saveGState()
-            path.addClip()
-            let colors = [UIColor(red: 1.0, green: 0.88, blue: 0.40, alpha: 1).cgColor,
-                          UIColor(red: 0.96, green: 0.65, blue: 0.10, alpha: 1).cgColor] as CFArray
-            if let gradient = CGGradient(
-                colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                colors: colors, locations: [0, 1]) {
-                ctx.cgContext.drawLinearGradient(
-                    gradient, start: .zero,
-                    end: CGPoint(x: 0, y: pillSize.height), options: [])
-            }
-            ctx.cgContext.restoreGState()
-            UIColor(red: 1.0, green: 0.95, blue: 0.75, alpha: 1).setStroke()
-            path.lineWidth = 2
-            path.stroke()
-            drawText("首 出", font: font,
-                     color: UIColor(red: 0.48, green: 0.24, blue: 0, alpha: 1),
-                     at: CGPoint(x: 18, y: 7))
-        }
-        store("firstMark", image)
         return image
     }
 
