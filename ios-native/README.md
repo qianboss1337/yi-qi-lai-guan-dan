@@ -1,4 +1,4 @@
-# 一起来掼蛋 · 全原生 iOS 版（v2.0.18）
+# 一起来掼蛋 · 全原生 iOS 版（v2.0.19）
 
 「一起来掼蛋」的全原生 SwiftUI 版：游戏逻辑与界面全部用 Swift 重写，不再内嵌网页。
 
@@ -7,7 +7,7 @@
 | | 旧壳版 `ios/` | 原生版 `ios-native/`（本目录） |
 |---|---|---|
 | 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
-| 版本 | v1.3.8 | v2.0.18 |
+| 版本 | v1.3.8 | v2.0.19 |
 | Bundle ID | `com.qianboss1337.yiqilaiguandan` | `com.qianboss1337.yiqilaiguandan.native` |
 | 桌面名称 | 一起来掼蛋 | 一起来掼蛋·原生 |
 | 液态玻璃 | 设置页原生玻璃面板，其余为网页效果 | 系统原生 Liquid Glass（iOS 26 SDK 编译） |
@@ -79,6 +79,14 @@ UIKit/Core Animation：每张飞牌一个 CALayer、牌面预渲染图片缓存�
   回前台恢复。
 - SwiftUI 生命周期，无 storyboard（`UILaunchStoryboardName` 为空字符串，
   沿用旧壳版已验证写法）。
+
+## v2.0.19 优化
+
+- 按钮排拖动真跟手：拖动手势改全局坐标系（此前本地坐标与
+  视图位移互相反馈，造成滞后、抖动与多份残影），位移 1:1
+  映射手指，拖动全程禁用隐式动画；按钮排 equatable 隔离，
+  倒计时/气泡更新不重建按钮排；首页漂浮牌拖动同样修复。
+- 拖动手柄去掉「拖动」文字，只留四向移动图标。
 
 ## v2.0.18 优化
 

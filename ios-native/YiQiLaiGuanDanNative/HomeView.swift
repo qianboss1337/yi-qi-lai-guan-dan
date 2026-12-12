@@ -37,7 +37,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.18")
+                        Text("v2.0.19")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)
@@ -223,8 +223,6 @@ private struct FloatingCardsView: View {
                         .equatable()
                         .rotationEffect(.degrees(rot))
                         .scaleEffect(dragging == index ? 1.14 : 1.0)
-                        .animation(.easeOut(duration: 0.16),
-                                   value: dragging == index)
                         .position(pos)
                         .zIndex(dragging == index ? 10 : Double(index))
                         .gesture(dragGesture(index: index))
@@ -281,7 +279,8 @@ private struct FloatingCardsView: View {
     // MARK: - 拖动
 
     private func dragGesture(index: Int) -> some Gesture {
-        DragGesture(minimumDistance: 1)
+        // .global 坐标（v2.0.19）：.local 会与 position 位移反馈打架不跟手
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 ensureInitialized()
                 guard index < positions.count else { return }
@@ -307,7 +306,9 @@ private struct FloatingCardsView: View {
                     lastDragPos = center
                     lastDragTime = now
                 }
-                positions[index] = center
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { positions[index] = center }
                 spawnParticles(at: center)
             }
             .onEnded { _ in

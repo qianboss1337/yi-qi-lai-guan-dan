@@ -118,6 +118,7 @@ struct TableView: View {
                         onHint: { vm.hint() },
                         onPass: { vm.pass() },
                         onPlay: { vm.playSelected() })
+                        .equatable()
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
 
@@ -996,8 +997,20 @@ private final class HandDragTracker: ObservableObject {
 /// 操作按钮排（提示/不出/出牌 + 拖动手柄），独立视图（v2.0.18）：
 /// 拖动状态与记住的位置都在本视图内部，拖动时只更新本视图的
 /// offset 变换，整桌与手牌不重建；松手才写 UserDefaults 保存。
-/// 手柄带「拖动」文字，一眼看懂是拖动按钮排用的。
-private struct ActionClusterView: View {
+/// 手柄为四向移动图标（不带文字，Hayden 要求）。
+private struct ActionClusterView: View, Equatable {
+    // equatable 隔离（v2.0.19）：倒计时/气泡等整桌更新时，
+    // 只要按钮排自身参数没变就跳过重建，拖动中不被打扰。
+    // 闭包不参与比较（每次整桌更新都会生成新闭包）。
+    static func == (lhs: ActionClusterView, rhs: ActionClusterView) -> Bool {
+        lhs.defaultPos == rhs.defaultPos && lhs.minX == rhs.minX
+            && lhs.maxX == rhs.maxX && lhs.minY == rhs.minY
+            && lhs.maxY == rhs.maxY && lhs.scaleFactor == rhs.scaleFactor
+            && lhs.hintEnabled == rhs.hintEnabled
+            && lhs.passEnabled == rhs.passEnabled
+            && lhs.playEnabled == rhs.playEnabled
+    }
+
     var defaultPos: CGPoint
     var minX: CGFloat
     var maxX: CGFloat
@@ -1026,15 +1039,12 @@ private struct ActionClusterView: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.up.and.down.and.left.and.right")
-                    .font(.system(size: 11, weight: .bold))
-                Text("拖动")
-                    .font(.system(size: 12, weight: .bold))
-            }
+            // 手柄只用四向移动图标，不带文字（Hayden 要求）
+            Image(systemName: "arrow.up.and.down.and.left.and.right")
+                .font(.system(size: 14, weight: .bold))
             .foregroundStyle(Theme.goldLight.opacity(isDragging ? 1 : 0.9))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
             .background(Color.black.opacity(isDragging ? 0.55 : 0.38),
                         in: Capsule())
             .overlay(Capsule().strokeBorder(
@@ -1042,12 +1052,19 @@ private struct ActionClusterView: View {
             // 扩大触摸区，手柄小但好抓
             .contentShape(Rectangle().inset(by: -8))
             .gesture(
-                DragGesture(minimumDistance: 1)
+                // 关键修复（v2.0.19 不跟手/残影根源）：DragGesture
+                // 默认用 .local 坐标系，视图被 position 移动后
+                // 本地原点跟着动，translation 与位移互相反馈，
+                // 造成滞后、抖动、多份残影。改 .global 后
+                // translation 是纯手指位移，1:1 真跟手。
+                DragGesture(minimumDistance: 0, coordinateSpace: .global)
                     .onChanged { value in
-                        // 只改本地 drag：本视图 offset 变换跟手，
-                        // 不写 UserDefaults、不触发整桌重建
-                        if !isDragging { isDragging = true }
-                        drag = value.translation
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            if !isDragging { isDragging = true }
+                            drag = value.translation
+                        }
                     }
                     .onEnded { value in
                         // 松手才钳制并保存位置（写一次 UserDefaults）
@@ -1055,12 +1072,16 @@ private struct ActionClusterView: View {
                             + value.translation.width
                         let targetY = defaultPos.y + CGFloat(savedOffsetY)
                             + value.translation.height
-                        savedOffsetX = Double(min(max(targetX, minX), maxX)
-                                              - defaultPos.x)
-                        savedOffsetY = Double(min(max(targetY, minY), maxY)
-                                              - defaultPos.y)
-                        drag = .zero
-                        isDragging = false
+                        var t = Transaction()
+                        t.disablesAnimations = true
+                        withTransaction(t) {
+                            savedOffsetX = Double(
+                                min(max(targetX, minX), maxX) - defaultPos.x)
+                            savedOffsetY = Double(
+                                min(max(targetY, minY), maxY) - defaultPos.y)
+                            drag = .zero
+                            isDragging = false
+                        }
                     })
             HStack(spacing: 10) {
                 actionButton("提示", prominent: false,
@@ -1072,8 +1093,6 @@ private struct ActionClusterView: View {
             }
         }
         .scaleEffect(scaleFactor)
-        // 拖动期间整排作为一个合成层平移，阴影不逐帧重算
-        .compositingGroup()
         .position(pos)
         // 拖动跟手不带隐式动画，避免滞后与闪烁
         .transaction { $0.animation = nil }
