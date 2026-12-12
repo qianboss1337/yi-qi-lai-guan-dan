@@ -39,7 +39,13 @@ struct TableView: View {
                                            : min(50, max(38, w / 11.5))
             // 手牌区高度含分组堆叠空间与底部标签，不溢出、不贴边
             let handH: CGFloat = cardW * 1.42 + 60
-            let handTop = h - 4 - handH
+            // 底部栏（v2.0.28，参考天天爱掼蛋）：托管/理牌/
+            // 四花色按钮做到底部半透明深色栏，手牌区整体
+            // 上移让出底栏高度，底栏在手牌下方净空不挡牌；
+            // 自己头像/倒计时/出牌区/按钮排都以 handTop 为
+            // 锚随之上移，相对位置不变。手牌大小不缩小。
+            let bottomBarH: CGFloat = 46
+            let handTop = h - 4 - bottomBarH - handH
 
             // 操作按钮排默认位置与拖动钳制（始终留在安全区内）
             let actionHalfW: CGFloat = 152 * scaleFactor
@@ -114,8 +120,8 @@ struct TableView: View {
                 if extrasReady {
                     // 理牌列高封顶（v2.0.27 重新设计）：手牌区只
                     // 向上延伸 54，列顶最高到 handTop-50，位于
-                    // 托管/还原/花色按钮行下沿（约 handTop-63）
-                    // 之下，绝不顶到按钮/头像/倒计时；列内步距
+                    // 自己头像/倒计时行下沿之下（托管/理牌/花色
+                    // 已移到底栏，v2.0.28），绝不顶到头像/倒计时；列内步距
                     // 在 groupedHand 里按此高度自适应压缩。
                     // 手牌图层 zIndex 20，低于全部 UI 元素。
                     let groupedExtra: CGFloat = vm.grouped ? 54 : 0
@@ -129,8 +135,18 @@ struct TableView: View {
                         .allowsHitTesting(vm.phase != .dealing)
                         .zIndex(20)
 
+                    // 底部栏背景（v2.0.28）：全宽半透明深色栏+
+                    // 顶部金色细线，铺在安全区底部（横屏灵动岛
+                    // 左右由安全区处理）；图层在手牌之上、按钮
+                    // 之下，点击底栏空白不穿透选牌。
+                    bottomBarBackground
+                        .frame(width: w, height: bottomBarH + 4)
+                        .position(x: w / 2, y: h - (bottomBarH + 4) / 2 + 2)
+                        .opacity(vm.phase == .dealing ? 0 : 1)
+                        .zIndex(55)
+
                     bottomControls
-                        .position(x: margin + 160, y: handTop - 82)
+                        .position(x: w / 2, y: h - bottomBarH / 2)
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
                         .zIndex(60)
@@ -581,6 +597,22 @@ struct TableView: View {
         return last.seat != 0
     }
 
+    /// 底部栏背景（v2.0.28，参考天天爱掼蛋底部栏）：
+    /// 半透明深色全宽栏，顶部一条金色细线。
+    private var bottomBarBackground: some View {
+        ZStack(alignment: .top) {
+            Color(red: 0.03, green: 0.05, blue: 0.10).opacity(0.72)
+            Rectangle()
+                .fill(Theme.gold.opacity(0.45))
+                .frame(height: 1)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { }
+    }
+
+    /// 底部栏（v2.0.28）：托管/理牌（还原）/四花色按钮
+    /// 横排居中做到底部栏（原左侧中部一行整体下移，
+    /// 托管一并并入底栏，左侧只留头像与倒计时）。
     private var bottomControls: some View {
         HStack(spacing: 8) {
             Button {
@@ -604,6 +636,10 @@ struct TableView: View {
                     .padding(.vertical, 8)
             }
             .buttonStyle(NavyGoldButtonStyle())
+
+            Rectangle()
+                .fill(Theme.gold.opacity(0.35))
+                .frame(width: 1, height: 24)
 
             // 花色按钮：一键选取该花色同花顺；有同花顺彩色亮起、
             // 没有灰色（v2.0.22，参考天天爱掼蛋）
@@ -774,7 +810,7 @@ struct TableView: View {
         // 纵向叠放步距自适应压缩（v2.0.27 列高封顶）：
         // 理想步距约 0.40 倍牌宽（参考视频列内紧凑只露点数）；
         // 最高列（含选中上移 8）顶部封顶在手牌区顶下 4
-        // （即 handTop-50，托管按钮行下沿之下），张数越多
+        // （即 handTop-50，自己头像/倒计时行下沿之下），张数越多
         // 步距越小（5 张约 24、6 张约 19、7 张约 16，
         // 至少露点数），手牌大小不缩小、无下限突破封顶。
         let maxCount = groups.map { $0.count }.max() ?? 1
