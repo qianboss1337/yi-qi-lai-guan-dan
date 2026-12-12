@@ -1,4 +1,4 @@
-# 一起来掼蛋 · 全原生 iOS 版（v2.0.16）
+# 一起来掼蛋 · 全原生 iOS 版（v2.0.17）
 
 「一起来掼蛋」的全原生 SwiftUI 版：游戏逻辑与界面全部用 Swift 重写，不再内嵌网页。
 
@@ -7,7 +7,7 @@
 | | 旧壳版 `ios/` | 原生版 `ios-native/`（本目录） |
 |---|---|---|
 | 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
-| 版本 | v1.3.8 | v2.0.16 |
+| 版本 | v1.3.8 | v2.0.17 |
 | Bundle ID | `com.qianboss1337.yiqilaiguandan` | `com.qianboss1337.yiqilaiguandan.native` |
 | 桌面名称 | 一起来掼蛋 | 一起来掼蛋·原生 |
 | 液态玻璃 | 设置页原生玻璃面板，其余为网页效果 | 系统原生 Liquid Glass（iOS 26 SDK 编译） |
@@ -79,6 +79,20 @@ UIKit/Core Animation：每张飞牌一个 CALayer、牌面预渲染图片缓存�
   回前台恢复。
 - SwiftUI 生命周期，无 storyboard（`UILaunchStoryboardName` 为空字符串，
   沿用旧壳版已验证写法）。
+
+## v2.0.17 优化
+
+- 一键理牌改用开源掼蛋项目的理牌原理：参考 grzhx/GuandanAPP
+  的 arrangeHandByCombo 思路（按优先级贪心提取组合、每提取
+  一组从牌池移除、按牌型权重+长度+点数强度评分排序成列）
+  与 xingfanxia/guandan-online 的智能分组顺序（王炸、炸弹
+  优先）。两项目均无 LICENSE 文件、许可证不明，故只借鉴
+  原理自有实现，未复制其代码。提取优先级：天王炸→炸弹→
+  同花顺→钢板→三连对→顺子→三带二→三张→对子→单张。
+- 组内顺序按牌型逻辑排：顺子/同花顺升序（A2345 按
+  A-2-3-4-5）、三带二三张在前对子在后、钢板/三连对升序、
+  逢人配摆在所代表点数的位置（如当 K 凑对跟在 K 后），
+  不再按强度降序把逢人配和 A 顶到组首看着乱。
 
 ## v2.0.16 优化
 

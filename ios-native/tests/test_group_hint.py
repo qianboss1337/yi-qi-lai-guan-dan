@@ -184,71 +184,132 @@ def break_penalty(cards, hand, info, level):
     return penalty + wild_used * (40 if structured else 120)
 
 
-def group_hand(hand, level):
-    memo, nodes = {}, [0]
+def ordered_group(cards, level):
+    """镜像 Engine.swift AI.orderedGroup（v2.0.17 组内展示顺序）。"""
+    info = analyze(cards, level)
+    if info is None:
+        return sorted(cards, key=lambda c: (-strength(c[:3], level), c[1], c[3]))
+    wilds = [c for c in cards if is_wild(c, level)]
+    naturals = [c for c in cards if not is_wild(c, level)]
 
-    def group_cost(cards, info):
-        cost = 1000 + {
-            "single": 800, "pair": 300, "trio": 180, "full": -100,
-            "straight": -50, "pairSeq": -400, "trioSeq": -400,
-            "sflush": -400, "jokerBomb": -600,
-        }.get(info[0], -350 - len(cards) * 60 if info[0] == "bomb" else 0)
-        cost += break_penalty(cards, hand, info, level) * 2
-        if info[0] not in BOMB_CLASS:
-            hand_count, used_count = {}, {}
-            for c in hand:
-                if not c[2] and not is_wild(c, level):
-                    hand_count[c[0]] = hand_count.get(c[0], 0) + 1
-            for c in cards:
-                if not c[2] and not is_wild(c, level):
-                    used_count[c[0]] = used_count.get(c[0], 0) + 1
-            for r, u in used_count.items():
-                if hand_count.get(r, 0) >= 4 and u < hand_count[r]:
-                    cost += 6000
-        if info[0] not in BOMB_CLASS:
-            cost += min(info[1], 100)
-        return cost
+    def by_suit(cs):
+        return sorted(cs, key=lambda c: (c[1], c[3]))
 
-    def solve(rest):
-        if not rest:
-            return (0, [])
-        key = tuple(sorted(c[3] for c in rest))
-        if key in memo:
-            return memo[key]
-        nodes[0] += 1
-        anchor = max(rest, key=lambda c: strength(c[:3], level))
-        options = [[anchor]]
-        if nodes[0] <= 3000:
-            options += [cs for cs in gen_combos(rest, level)
-                        if any(c[3] == anchor[3] for c in cs)]
-        seen, scored = set(), []
-        for cs in options:
-            k = tuple(sorted(c[3] for c in cs))
-            if k in seen:
-                continue
-            seen.add(k)
-            info = analyze(cs, level)
-            if info:
-                scored.append((group_cost(cs, info), cs))
-        scored.sort(key=lambda x: x[0])
+    def face(v):
+        return 14 if v in (1, 14) else v
+
+    def sequence(groups, each):
+        counts = {}
+        for c in naturals:
+            if not c[2]:
+                counts[c[0]] = counts.get(c[0], 0) + 1
+        s = 1
+        while s <= 15 - groups:
+            faces = [face(s + i) for i in range(groups)]
+            ok = all(r in faces and n <= each for r, n in counts.items())
+            used = sum(counts.values()) if ok else 0
+            need = sum(max(0, each - counts.get(f, 0)) for f in faces) if ok else -1
+            if ok and used + len(wilds) == groups * each and need == len(wilds):
+                out, wi = [], 0
+                for f in faces:
+                    cs = by_suit([c for c in naturals if c[0] == f])
+                    out += cs
+                    for _ in range(each - len(cs)):
+                        out.append(wilds[wi]); wi += 1
+                return out
+            s += 1
+        return None
+
+    t = info[0]
+    if t in ("straight", "sflush"):
+        ordered = sequence(5, 1)
+    elif t == "pairSeq":
+        ordered = sequence(3, 2)
+    elif t == "trioSeq":
+        ordered = sequence(2, 3)
+    elif t == "full":
+        counts = {}
+        for c in naturals:
+            if not c[2]:
+                counts[c[0]] = counts.get(c[0], 0) + 1
+        cand_a = sorted(counts)
+        if wilds and level not in cand_a:
+            cand_a.append(level)
+        cand_b = list(cand_a) + ([-1] if len(wilds) >= 2 else [])
         best = None
-        for cost, cs in scored[:14]:
-            ids = {c[3] for c in cs}
-            sub = solve([c for c in rest if c[3] not in ids])
-            total = cost + sub[0]
-            if best is None or total < best[0] or (
-                    total == best[0] and len(sub[1]) + 1 < len(best[1])):
-                best = (total, [cs] + sub[1])
-        memo[key] = best
-        return best
+        for a in cand_a:
+            for b in cand_b:
+                if a == b:
+                    continue
+                ca, cb = counts.get(a, 0), (counts.get(b, 0) if b >= 0 else 0)
+                if ca > 3 or cb > 2 or ca + cb + len(wilds) != 5:
+                    continue
+                need_a = max(0, 3 - ca)
+                need_b = max(0, 2 - cb) if b >= 0 else 2
+                if need_a + need_b != len(wilds):
+                    continue
+                score = [ca, rank_strength(a, level), cb]
+                if best is None or score > best[0]:
+                    best = (score, a, b, need_a)
+        if best:
+            _, a, b, need_a = best
+            ordered = by_suit([c for c in naturals if c[0] == a]) + wilds[:need_a]
+            if b >= 0:
+                ordered += by_suit([c for c in naturals if c[0] == b])
+            ordered += wilds[need_a:]
+        else:
+            ordered = None
+    elif t == "jokerBomb":
+        ordered = sorted(cards, key=lambda c: (-c[2], c[3]))
+    elif t in ("bomb", "pair", "trio"):
+        ordered = by_suit(naturals) + wilds
+    else:
+        ordered = list(cards)
+    if (ordered is None or len(ordered) != len(cards)
+            or {c[3] for c in ordered} != {c[3] for c in cards}):
+        return sorted(cards, key=lambda c: (-strength(c[:3], level), c[1], c[3]))
+    return ordered
 
-    order = {"jokerBomb": 0, "bomb": 1, "sflush": 2, "trioSeq": 3,
-             "pairSeq": 4, "full": 5, "straight": 6, "trio": 7,
-             "pair": 8, "single": 9}
-    groups = solve(hand)[1]
-    return sorted(groups, key=lambda g: (
-        order[analyze(g, level)[0]],
-        -analyze(g, level)[3], -analyze(g, level)[1]))
+
+def group_hand(hand, level):
+    """镜像 Engine.swift groupHand：开源原理优先级贪心提取+评分排序。
+
+    参考 grzhx/GuandanAPP arrangeHandByCombo 的原理（优先级提取、
+    提取后移出牌池、权重+长度+强度评分成列）与
+    xingfanxia/guandan-online 的分组顺序；两项目无 LICENSE，
+    只借原理自有实现。
+    """
+    if not hand:
+        return []
+    weights = {"jokerBomb": 100, "bomb": 90, "sflush": 80,
+               "trioSeq": 70, "pairSeq": 60, "full": 50,
+               "straight": 40, "trio": 30, "pair": 20, "single": 10}
+
+    def score(cards, info):
+        return weights[info[0]] * 10000 + len(cards) * 100 + min(info[1], 100)
+
+    pool, groups = list(hand), []
+    for stage in ("jokerBomb", "bomb", "sflush", "trioSeq", "pairSeq",
+                  "straight", "full", "trio", "pair", "single"):
+        while pool:
+            best = None
+            for cs in gen_combos(pool, level):
+                info = analyze(cs, level)
+                if not info or info[0] != stage:
+                    continue
+                wilds = sum(1 for c in cs if is_wild(c, level))
+                if best is not None:
+                    s_new, s_cur = score(cs, info), score(best[0], best[1])
+                    if s_new < s_cur or (s_new == s_cur and wilds >= best[2]):
+                        continue
+                best = (cs, info, wilds)
+            if best is None:
+                break
+            groups.append(ordered_group(best[0], level))
+            ids = {c[3] for c in best[0]}
+            pool = [c for c in pool if c[3] not in ids]
+    groups += [[c] for c in pool]
+    return sorted(groups, key=lambda g: -score(g, analyze(g, level)))
 
 
 def follow_cost(cards, hand, info, level):
@@ -475,5 +536,81 @@ hand = [C(9), C(9, 2), C(5), W(), C(13), C(12), C(11), C(10), C(6), C(7)]
 combos, _, _ = hint_advice(hand, analyze([C(8), C(8, 2)], L), L)
 check(all(not is_wild(c, L) for c in combos[0]),
       "提示首选不浪费逢人配: %s" % (combos[0],))
+
+# ---- 组内顺序（v2.0.17，Hayden 截图：顺子 2-A-5-4-3、三带二逢人配在最前）----
+def ranks_of(cards):
+    return [c[0] for c in cards]
+
+
+# 顺序1：截图顺子组（逢人配红桃2 + A 5 4 3）应摆 A-逢人配-3-4-5
+g = ordered_group([W(), C(14), C(5, 1), C(4), C(3, 2)], L)
+check(ranks_of(g) == [14, 2, 3, 4, 5] and is_wild(g[1], L),
+      "A2345顺子升序逢人配在2的位置: %s" % (ranks_of(g),))
+
+# 顺序2：截图三带二组（逢人配 + K + 666）应摆 666-K-逢人配
+g = ordered_group([W(), C(13, 2), C(6), C(6, 2), C(6, 1)], L)
+check(ranks_of(g) == [6, 6, 6, 13, 2] and is_wild(g[4], L),
+      "三带二三前对后逢人配跟K成对: %s" % (ranks_of(g),))
+
+# 顺序3：10JQKA 顺子升序
+g = ordered_group([C(14), C(13), C(10), C(12), C(11)], L)
+check(ranks_of(g) == [10, 11, 12, 13, 14], "10JQKA升序: %s" % (ranks_of(g),))
+
+# 顺序4：同花顺逢人配补中间缺口摆在缺口位置
+g = ordered_group([C(7, 0), C(3, 0), W(), C(6, 0), C(4, 0)], L)
+check(ranks_of(g) == [3, 4, 2, 6, 7] and is_wild(g[2], L),
+      "同花顺逢人配在5的位置: %s" % (ranks_of(g),))
+
+# 顺序5：三连对按点数升序成对，逢人配跟所代表点数
+g = ordered_group([C(5), C(3), C(4), C(5, 2), W(), C(3, 2)], L)
+check(ranks_of(g) == [3, 3, 4, 2, 5, 5] and is_wild(g[3], L),
+      "三连对升序逢人配跟4成对: %s" % (ranks_of(g),))
+
+# 顺序6：钢板按点数升序成三
+g = ordered_group([C(4), C(3), C(4, 2), C(3, 2), C(4, 3), C(3, 3)], L)
+check(ranks_of(g) == [3, 3, 3, 4, 4, 4], "钢板升序: %s" % (ranks_of(g),))
+
+# 顺序7：炸弹花色有序、逢人配在自然牌后；对子逢人配跟自然牌
+g = ordered_group([W(), C(8, 3), C(8, 0), C(8, 2)], L)
+check([c[1] for c in g] == [0, 2, 3, 1] and is_wild(g[3], L),
+      "炸弹花色序逢人配在后: %s" % ([c[1] for c in g],))
+g = ordered_group([W(), C(13, 2)], L)
+check(ranks_of(g) == [13, 2], "对子逢人配跟K: %s" % (ranks_of(g),))
+
+# 顺序8：三带二两对+逢人配，强度大的当三张组在前
+g = ordered_group([C(12), W(), C(13), C(12, 2), C(13, 2)], L)
+check(ranks_of(g) == [13, 13, 2, 12, 12],
+      "KKQQ+逢人配三带二KKKQQ: %s" % (ranks_of(g),))
+
+# 顺序9：整手理牌后每组组内有序、标签牌型与实际一致（截图手牌复刻）
+hand = ([C(11), C(11, 2), C(11, 1), C(11, 3), C(11)]
+        + [C(8), C(8, 2), C(8, 1), C(8, 3)]
+        + [C(6), C(6, 2), C(6, 1), C(13, 2), W()]
+        + [C(14), C(5, 1), C(4), C(3, 2), C(2, 0)]
+        + [DW(), XW(), C(12)])
+g = group_hand(hand, L)
+check(sum(len(x) for x in g) == len(hand), "截图手牌理牌不丢牌")
+check(all(analyze(x, L) for x in g), "截图手牌每组合法牌型")
+for grp in g:
+    check(grp == ordered_group(grp, L),
+          "组内有序 %s: %s" % (analyze(grp, L)[0], ranks_of(grp)))
+
+# ---- 开源原理贪心提取（v2.0.17）----
+# 贪心1：炸弹优先于顺子提取（4444+34567 先抽炸弹）
+hand = [C(4), C(4, 2), C(4, 3), C(4, 1), C(3), C(5), C(6), C(7)]
+g = group_hand(hand, L)
+check(types(g)[0] == "bomb" and len(g[0]) == 4,
+      "贪心炸弹优先提取: %s" % types(g))
+
+# 贪心2：同花顺优先于普通顺子/对子提取且整组保留
+hand = [C(3), C(4), C(5), C(6), C(7), C(7, 2), C(9), C(9, 2)]
+g = group_hand(hand, L)
+check("sflush" in types(g), "贪心同花顺整组提取: %s" % types(g))
+
+# 贪心3：成列按评分降序（炸弹在左、单张在右）
+hand = [C(3), C(9), C(9, 2), C(8), C(8, 2), C(8, 3), C(8, 1), DW()]
+g = group_hand(hand, L)
+check(types(g) == ["bomb", "pair", "single", "single"],
+      "评分排序成列: %s" % types(g))
 
 print("理牌/提示全部 %d 个断言通过" % passed)

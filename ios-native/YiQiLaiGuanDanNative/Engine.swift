@@ -367,7 +367,9 @@ enum AI {
             if seen.contains(key) { return }
             if Rules.analyze(cs, level: level) == nil { return }
             seen.insert(key)
-            combos.append(cs)
+            // 组合内部按牌型逻辑排（顺子升序、三带二三前对后、
+            // 逢人配在所代表位置），出牌/提示选中时看着不乱
+            combos.append(orderedGroup(cs, level: level))
         }
 
         let wilds = hand.filter { $0.isWild(level: level) }
@@ -698,127 +700,216 @@ enum AI {
         }
         return out
     }
-    // MARK: 一键理牌（最优分组搜索）
+    /// 组内展示顺序（v2.0.17）：按牌型逻辑排，不再按强度降序——
+    /// 否则逢人配（强度 90）永远排组首、A2345 顺子排成 2-A-5-4-3，
+    /// 看着全是乱的。规则：顺子/同花顺按序列升序（A2345 按
+    /// A-2-3-4-5、10JQKA 按 10-J-Q-K-A）；连对/钢板按点数升序
+    /// 成对/成三；三带二三张在前、对子在后；炸弹/对子/三张同点
+    /// 花色有序。逢人配摆在它所代表点数的位置上（如当 K 凑对就
+    /// 跟在 K 后面成对），标识保留。非法组合退回强度排序。
+    static func orderedGroup(_ cards: [Card], level: Int) -> [Card] {
+        guard let info = Rules.analyze(cards, level: level) else {
+            return Rules.sortedHand(cards, level: level)
+        }
+        let wilds = cards.filter { $0.isWild(level: level) }
+        let naturals = cards.filter { !$0.isWild(level: level) }
+        func bySuit(_ cs: [Card]) -> [Card] {
+            return cs.sorted {
+                if $0.suit != $1.suit { return $0.suit < $1.suit }
+                return $0.id < $1.id
+            }
+        }
+        func faceOfVal(_ v: Int) -> Int { return (v == 1 || v == 14) ? 14 : v }
 
-    /// 一键理：把整手牌分成牌型组合，目标组数少、单张少、好牌成型，
-    /// 不乱拆炸弹，逢人配分配到最能成型的组合。
-    /// 搜索：以最强的一张为锚，枚举包含它的候选组合递归 + 记忆化，
-    /// 代价函数惩罚拆炸弹/拆三张/拆对子与浪费逢人配，奖励成型牌型。
-    /// 节点数封顶防卡 UI（27 张实测毫秒级，封顶时退化为单张收尾）。
+        // 序列类（顺子/同花顺 groups=5,each=1；连对 3×2；钢板 2×3）：
+        // 找与 analyze 相同口径的第一个匹配窗口，逐点摆牌，
+        // 缺口位置放逢人配。
+        func sequence(groups: Int, each: Int) -> [Card]? {
+            var counts: [Int: Int] = [:]
+            for c in naturals where c.joker == 0 {
+                counts[c.rank, default: 0] += 1
+            }
+            var s = 1
+            while s <= 15 - groups {
+                let faces = (0..<groups).map { faceOfVal(s + $0) }
+                var ok = true
+                var need = 0
+                var used = 0
+                for (r, c) in counts {
+                    if !faces.contains(r) || c > each { ok = false; break }
+                    used += c
+                }
+                if ok {
+                    for f in faces {
+                        need += max(0, each - (counts[f] ?? 0))
+                    }
+                }
+                if ok && used + wilds.count == groups * each
+                    && need == wilds.count {
+                    var out: [Card] = []
+                    var wi = 0
+                    for f in faces {
+                        let cs = bySuit(naturals.filter { $0.rank == f })
+                        out.append(contentsOf: cs)
+                        for _ in 0..<(each - cs.count) {
+                            out.append(wilds[wi]); wi += 1
+                        }
+                    }
+                    return out
+                }
+                s += 1
+            }
+            return nil
+        }
+
+        let ordered: [Card]?
+        switch info.type {
+        case .straight, .sflush:
+            ordered = sequence(groups: 5, each: 1)
+        case .pairSeq:
+            ordered = sequence(groups: 3, each: 2)
+        case .trioSeq:
+            ordered = sequence(groups: 2, each: 3)
+        case .full:
+            // 三张组在前、对子组在后；逢人配跟在所代表的组后面。
+            var counts: [Int: Int] = [:]
+            for c in naturals where c.joker == 0 {
+                counts[c.rank, default: 0] += 1
+            }
+            let ranks = counts.keys.sorted()
+            var candA = ranks
+            if !wilds.isEmpty && !candA.contains(level) { candA.append(level) }
+            var candB = candA
+            if wilds.count >= 2 { candB.append(-1) }  // 对子组是两张逢人配
+            var best: (score: [Int], a: Int, b: Int, needA: Int)? = nil
+            for a in candA {
+                for b in candB {
+                    if a == b { continue }
+                    let ca = counts[a] ?? 0
+                    let cb = b >= 0 ? (counts[b] ?? 0) : 0
+                    if ca > 3 || cb > 2 { continue }
+                    if ca + cb + wilds.count != 5 { continue }
+                    let needA = max(0, 3 - ca)
+                    let needB = b >= 0 ? max(0, 2 - cb) : 2
+                    if needA + needB != wilds.count { continue }
+                    // 自然牌多的组当三张组（与 main 口径一致），
+                    // 再比三张组强度
+                    let score = [ca, Rules.rankStrength(a, level: level), cb]
+                    if best == nil || score.lexicographicallyPrecedes(best!.score) == false
+                        && score != best!.score {
+                        best = (score, a, b, needA)
+                    }
+                }
+            }
+            if let best = best {
+                var out = bySuit(naturals.filter { $0.rank == best.a })
+                out.append(contentsOf: wilds.prefix(best.needA))
+                if best.b >= 0 {
+                    out.append(contentsOf:
+                        bySuit(naturals.filter { $0.rank == best.b }))
+                }
+                out.append(contentsOf: wilds.dropFirst(best.needA))
+                ordered = out
+            } else {
+                ordered = nil
+            }
+        case .jokerBomb:
+            ordered = cards.sorted {
+                if $0.joker != $1.joker { return $0.joker > $1.joker }
+                return $0.id < $1.id
+            }
+        case .bomb, .pair, .trio:
+            // 同点花色有序，逢人配跟在自然牌后面（代表同一点数）
+            ordered = bySuit(naturals) + wilds
+        case .single:
+            ordered = cards
+        }
+        guard let result = ordered, result.count == cards.count,
+              Set(result.map { $0.id }) == Set(cards.map { $0.id }) else {
+            return Rules.sortedHand(cards, level: level)
+        }
+        return result
+    }
+
+    // MARK: 一键理牌（开源原理：优先级贪心提取 + 评分排序成列）
+
+    /// 一键理（v2.0.17 按 Hayden 要求改用开源掼蛋项目的理牌原理）：
+    /// 参考 grzhx/GuandanAPP 的 arrangeHandByCombo 思路（按优先级
+    /// 贪心提取组合、每提取一组从牌池移除、按牌型权重+长度+点数
+    /// 强度评分排序成列）与 xingfanxia/guandan-online 的智能分组
+    /// 顺序（王炸、炸弹优先）。两项目均无 LICENSE 文件，许可证
+    /// 不明，故只借鉴原理、以下为自有实现，未复制其代码。
+    ///
+    /// 提取优先级：天王炸 → 炸弹 → 同花顺 → 钢板 → 三连对 →
+    /// 顺子 → 三带二 → 三张 → 对子 → 单张。同阶段内按评分
+    /// （牌型权重×10000 + 张数×100 + 主牌强度）取最高一组，
+    /// 提取后从牌池移除再找下一组，直到牌池为空。
+    /// 组内顺序见 orderedGroup（顺子升序、三带二三前对后、
+    /// 逢人配摆在所代表位置）。
     static func groupHand(hand: [Card], level: Int) -> [[Card]] {
         if hand.isEmpty { return [] }
-        var memo: [String: (cost: Int, groups: [[Card]])] = [:]
-        var nodes = 0
 
-        func groupCost(cards: [Card], info: Combo) -> Int {
-            var cost = 1000
-            switch info.type {
-            case .single: cost += 800
-            case .pair: cost += 300
-            case .trio: cost += 180
-            case .full: cost -= 100
-            case .straight: cost -= 50
-            case .pairSeq, .trioSeq: cost -= 400
-            case .sflush: cost -= 400
-            case .bomb: cost -= 350 + cards.count * 60
-            case .jokerBomb: cost -= 600
-            }
-            cost += breakPenalty(cards: cards, hand: hand, info: info,
-                                 level: level) * 2
-            // 拆炸弹重罚：宁可多几组散牌也不把炸弹拆进小牌型
-            // （代价函数否则会为了少组数把炸弹拆成三带二+顺子）
-            if !info.isBombClass {
-                var handCount: [Int: Int] = [:]
-                for c in hand where c.joker == 0 && !c.isWild(level: level) {
-                    handCount[c.rank, default: 0] += 1
-                }
-                var usedCount: [Int: Int] = [:]
-                for c in cards where c.joker == 0 && !c.isWild(level: level) {
-                    usedCount[c.rank, default: 0] += 1
-                }
-                for (r, u) in usedCount where (handCount[r] ?? 0) >= 4
-                    && u < (handCount[r] ?? 0) {
-                    cost += 6000
-                }
-            }
-            if !info.isBombClass { cost += min(info.main, 100) }
-            return cost
-        }
-
-        func solve(_ rest: [Card]) -> (cost: Int, groups: [[Card]]) {
-            if rest.isEmpty { return (0, []) }
-            let key = rest.map { $0.id }.sorted()
-                .map { String($0) }.joined(separator: ",")
-            if let hit = memo[key] { return hit }
-            nodes += 1
-            // 锚点：最强的一张（王/炸弹点数优先定型，剪枝效果最好）
-            let anchor = rest.max {
-                Rules.strength($0, level: level) < Rules.strength($1, level: level)
-            }!
-            var options: [[Card]] = [[anchor]]
-            if nodes <= 3000 {
-                for cs in genCombos(hand: rest, level: level)
-                where cs.contains(where: { $0.id == anchor.id }) {
-                    options.append(cs)
-                }
-            }
-            // 去重并按本组代价升序，只试最有希望的 14 个候选
-            var seen = Set<String>()
-            var scored: [(cost: Int, cards: [Card])] = []
-            for cs in options {
-                let k = cs.map { $0.id }.sorted()
-                    .map { String($0) }.joined(separator: ",")
-                if seen.contains(k) { continue }
-                seen.insert(k)
-                guard let info = Rules.analyze(cs, level: level) else { continue }
-                scored.append((groupCost(cards: cs, info: info), cs))
-            }
-            scored.sort { $0.cost < $1.cost }
-            var best: (cost: Int, groups: [[Card]])? = nil
-            for option in scored.prefix(14) {
-                let ids = Set(option.cards.map { $0.id })
-                let sub = solve(rest.filter { !ids.contains($0.id) })
-                let total = option.cost + sub.cost
-                if best == nil || total < best!.cost
-                    || (total == best!.cost
-                        && sub.groups.count + 1 < best!.groups.count) {
-                    best = (total, [option.cards] + sub.groups)
-                }
-            }
-            let result = best ?? (1800 * rest.count, rest.map { [$0] })
-            memo[key] = result
-            return result
-        }
-
-        let groups = solve(hand).groups
-        // 展示顺序：天王炸/炸弹（大到小）→ 同花顺 → 钢板/连对 →
-        // 三带二 → 顺子 → 三张 → 对子 → 单张；同类 main 大到小。
-        func order(_ info: Combo?) -> Int {
-            guard let info = info else { return 99 }
-            switch info.type {
-            case .jokerBomb: return 0
-            case .bomb: return 1
-            case .sflush: return 2
-            case .trioSeq: return 3
-            case .pairSeq: return 4
-            case .full: return 5
-            case .straight: return 6
-            case .trio: return 7
-            case .pair: return 8
-            case .single: return 9
+        func typeWeight(_ type: ComboType) -> Int {
+            switch type {
+            case .jokerBomb: return 100
+            case .bomb: return 90
+            case .sflush: return 80
+            case .trioSeq: return 70
+            case .pairSeq: return 60
+            case .full: return 50
+            case .straight: return 40
+            case .trio: return 30
+            case .pair: return 20
+            case .single: return 10
             }
         }
-        return groups
-            .map { Rules.sortedHand($0, level: level) }
-            .sorted { a, b in
-                let ia = Rules.analyze(a, level: level)
-                let ib = Rules.analyze(b, level: level)
-                if order(ia) != order(ib) { return order(ia) < order(ib) }
-                let pa = ia?.bombPower ?? 0
-                let pb = ib?.bombPower ?? 0
-                if pa != pb { return pa > pb }
-                return (ia?.main ?? 0) > (ib?.main ?? 0)
+        func score(cards: [Card], info: Combo) -> Int {
+            return typeWeight(info.type) * 10000
+                + cards.count * 100
+                + min(info.main, 100)
+        }
+
+        var pool = hand
+        var groups: [[Card]] = []
+        let stages: [ComboType] = [.jokerBomb, .bomb, .sflush,
+                                   .trioSeq, .pairSeq, .straight,
+                                   .full, .trio, .pair, .single]
+        for stage in stages {
+            while !pool.isEmpty {
+                // 本阶段候选：从当前牌池生成组合，只取本牌型，
+                // 评分最高者优先提取（炸弹张数多者优先、同花顺/
+                // 序列主牌大者优先）；同分时少用逢人配者优先，
+                // 把逢人配留给后面的成型组合。
+                var best: (cards: [Card], info: Combo, wilds: Int)? = nil
+                for cs in genCombos(hand: pool, level: level) {
+                    guard let info = Rules.analyze(cs, level: level),
+                          info.type == stage else { continue }
+                    let wilds = cs.filter { $0.isWild(level: level) }.count
+                    if let cur = best {
+                        let sNew = score(cards: cs, info: info)
+                        let sCur = score(cards: cur.cards, info: cur.info)
+                        if sNew < sCur { continue }
+                        if sNew == sCur && wilds >= cur.wilds { continue }
+                    }
+                    best = (cs, info, wilds)
+                }
+                guard let picked = best else { break }
+                groups.append(orderedGroup(picked.cards, level: level))
+                let ids = Set(picked.cards.map { $0.id })
+                pool.removeAll { ids.contains($0.id) }
             }
+        }
+        // 理论上单张阶段会清空牌池；兜底不丢牌
+        for c in pool { groups.append([c]) }
+
+        // 成列排序：评分降序（强组合在左、单张在右）
+        return groups.sorted { a, b in
+            guard let ia = Rules.analyze(a, level: level),
+                  let ib = Rules.analyze(b, level: level) else {
+                return false
+            }
+            return score(cards: a, info: ia) > score(cards: b, info: ib)
+        }
     }
 
     // MARK: 智能提示（带局势上下文）
