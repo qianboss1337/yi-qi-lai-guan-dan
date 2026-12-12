@@ -62,9 +62,14 @@ struct TableView: View {
                 background
                     .onTapGesture { vm.clearSelection() }
 
-                // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘
+                // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘。
+                // v2.0.32 Hayden 追加：级牌框与播报栏继续往左移，
+                // 靠左边缘留白最小——级牌框固定宽 160、左缘贴
+                // 安全区 6pt（坐标已在安全区内，灵动岛不遮挡，
+                // 与左上 FPS 上下错开不重叠）。
                 levelPanel
-                    .position(x: margin + 88, y: 64)
+                    .frame(width: 160, alignment: .leading)
+                    .position(x: 6 + 80, y: 64)
                     .zIndex(30)
                 topRightButtons
                     .position(x: w - margin - 156,
@@ -101,14 +106,16 @@ struct TableView: View {
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
-                    // 播报栏（v2.0.31，Hayden 要求）：左侧顶部
-                    // 留白位置——横屏放在级牌框右侧、左家头像
-                    // 上方的顶部空白带（宽 176 收窄排版），不重叠
-                    // 级牌框/帧率（左上）/左家头像/对家徽章；
-                    // 竖屏放级牌框下方。双层金边样式保持。
+                    // 播报栏（v2.0.31 左侧顶部留白，v2.0.32
+                    // Hayden 追加继续往左移）：横屏紧贴级牌框
+                    // 右侧（级牌框右缘 166 + 间隔 6，宽 176，
+                    // 左家头像上方顶部空白带），不重叠级牌框/
+                    // 帧率（左上）/左家头像/对家徽章；竖屏放
+                    // 级牌框下方、左缘同样贴安全区 6pt。
+                    // 双层金边样式保持。
                     messagePill(width: landscape ? 176 : 224)
-                        .position(x: landscape ? margin + 270
-                                               : margin + 118,
+                        .position(x: landscape ? 166 + 6 + 88
+                                               : 6 + 112,
                                   y: landscape ? 62 : 124)
                         .zIndex(80)
                 }
