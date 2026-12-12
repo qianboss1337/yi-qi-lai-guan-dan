@@ -358,7 +358,13 @@ enum AI {
     /// 完备性：单/对/三/三带二/顺子（含同花顺）/连对/钢板/各种张数
     /// 炸弹/天王炸都能找到，逢人配可补任何缺口（王除外）。
     /// 每种点数只取代表性选牌（不枚举花色排列），同花顺按花色逐一尝试。
-    static func genCombos(hand: [Card], level: Int) -> [[Card]] {
+    /// prefer 为每张牌的拆损档位（candidates 按理牌分组传入）：
+    /// 同点数优先取拆损小的牌——散牌优先于成型组合里的牌，否则
+    /// 单张 K 只会生成同花顺里的 K♠、散牌 K♣ 根本不进候选，
+    /// 提示就只能拆同花顺（v2.0.32）。groupHand 内部调用不传
+    /// prefer，保持花色序，避免与分组计算互相递归。
+    static func genCombos(hand: [Card], level: Int,
+                          prefer: [Int: Int] = [:]) -> [[Card]] {
         var combos: [[Card]] = []
         var seen = Set<String>()
         func add(_ cs: [Card]) {
@@ -379,7 +385,13 @@ enum AI {
             byRank[c.rank, default: []].append(c)
         }
         for r in Array(byRank.keys) {
-            byRank[r] = (byRank[r] ?? []).sorted { $0.suit < $1.suit }
+            byRank[r] = (byRank[r] ?? []).sorted {
+                let pa = prefer[$0.id] ?? 0
+                let pb = prefer[$1.id] ?? 0
+                if pa != pb { return pa < pb }
+                if $0.suit != $1.suit { return $0.suit < $1.suit }
+                return $0.id < $1.id
+            }
         }
         let ranks = byRank.keys.sorted()
 
@@ -505,33 +517,71 @@ enum AI {
 
     // MARK: 代价评估
 
-    /// 拆牌代价：动了成型结构要付的代价（拆炸弹最贵，其次拆三张/对子；
-    /// 用掉逢人配也计价，成型牌型里用逢人配便宜些）。
+    /// 理牌分组缓存：breakPenalty 在排序里被反复调用，同一手牌的
+    /// groupHand 分解只算一次。键含每张牌的 id+点数+花色+王，
+    /// 跨局 id 复用也不会串。NSLock 保证 AI 后台线程调用安全。
+    private static var groupCache: [String: [[Card]]] = [:]
+    private static let groupCacheLock = NSLock()
+
+    private static func groupedHand(hand: [Card], level: Int) -> [[Card]] {
+        let key = "\(level)|" + hand
+            .map { "\($0.id):\($0.rank):\($0.suit):\($0.joker)" }
+            .sorted().joined(separator: ",")
+        groupCacheLock.lock()
+        if let hit = groupCache[key] {
+            groupCacheLock.unlock()
+            return hit
+        }
+        groupCacheLock.unlock()
+        let groups = groupHand(hand: hand, level: level)
+        groupCacheLock.lock()
+        if groupCache.count > 64 { groupCache.removeAll() }
+        groupCache[key] = groups
+        groupCacheLock.unlock()
+        return groups
+    }
+
+    /// 拆掉某个成型组合列的代价档位（越大越不该拆）：
+    /// 天王炸 > 同花顺 > 炸弹 > 钢板 > 三连对 > 顺子 > 三带二 >
+    /// 三张 > 对子 > 散牌（0）。breakPenalty 与 genCombos 的
+    /// prefer 选牌共用同一档位。
+    private static func breakTier(type: ComboType, count: Int) -> Int {
+        switch type {
+        case .jokerBomb: return 6000
+        case .sflush: return 5500
+        case .bomb: return 4500 + count * 100
+        case .trioSeq: return 3500
+        case .pairSeq: return 3000
+        case .straight: return 2500
+        case .full: return 2000
+        case .trio: return 1000
+        case .pair: return 600
+        case .single: return 0
+        }
+    }
+
+    /// 拆牌代价（v2.0.32 修复提示拆同花顺）：按一键理牌的分组
+    /// （groupHand，与理牌列完全一致）计价——候选牌只要部分动了
+    /// 某个成型组合列（同花顺/炸弹/钢板/三连对/顺子/三带二/
+    /// 三张/对子）就按组合价值罚分；整组出、整组拼组（如三张列
+    /// +对子列凑三带二）、散牌（单张列）出都不罚。这样提示先用
+    /// 散牌里能管上的最小牌，散牌管不上才逐级拆组合（先拆对子/
+    /// 三带二/顺子，最后才拆同花顺/炸弹），连点轮换同序。
+    /// 旧逻辑只按同点数张数罚分：拆同花顺/顺子不罚分，单张 K
+    /// 因手里共有 4 张 K 反被误判「拆炸弹」罚 600，于是上家出
+    /// 10 时提示选了同花顺里的 J 而不是散牌 K。
+    /// 用掉逢人配另计小价（成型牌型里用便宜些）。
     private static func breakPenalty(cards: [Card], hand: [Card], info: Combo, level: Int) -> Int {
-        var handCount: [Int: Int] = [:]
-        for c in hand where c.joker == 0 && !c.isWild(level: level) {
-            handCount[c.rank, default: 0] += 1
-        }
-        var usedCount: [Int: Int] = [:]
-        var wildUsed = 0
-        for c in cards {
-            if c.isWild(level: level) {
-                wildUsed += 1
-            } else if c.joker == 0 {
-                usedCount[c.rank, default: 0] += 1
-            }
-        }
+        let usedIds = Set(cards.map { $0.id })
         var penalty = 0
-        for (r, u) in usedCount {
-            let c = handCount[r] ?? 0
-            if c >= 4 && u < c && !info.isBombClass {
-                penalty += 600          // 拆炸弹
-            } else if c == 3 && u < 3 {
-                penalty += (u == 1 ? 90 : 50)
-            } else if c == 2 && u == 1 {
-                penalty += 70           // 拆对子
-            }
+        for group in groupedHand(hand: hand, level: level) where group.count > 1 {
+            let groupIds = Set(group.map { $0.id })
+            let taken = groupIds.intersection(usedIds).count
+            if taken == 0 || taken == group.count { continue }
+            guard let gInfo = Rules.analyze(group, level: level) else { continue }
+            penalty += breakTier(type: gInfo.type, count: group.count)
         }
+        let wildUsed = cards.filter { $0.isWild(level: level) }.count
         let structured = info.type == .full || info.type == .straight
             || info.type == .pairSeq || info.type == .trioSeq || info.type == .sflush
         penalty += wildUsed * (structured ? 40 : 120)
@@ -564,8 +614,10 @@ enum AI {
         case .single: pref = 4
         default: pref = 5
         }
+        // 拆组合代价放大 3 倍：领出也不为凑成型牌型拆同花顺/炸弹
+        // （拆同花顺 5500×3 超过牌型偏好档差，宁可先出散牌/整组）。
         return pref * 10000 + info.main * 20 - cards.count * 15
-            + breakPenalty(cards: cards, hand: hand, info: info, level: level)
+            + breakPenalty(cards: cards, hand: hand, info: info, level: level) * 3
     }
 
     /// 三带二的组成部分（三张组/对子组）：自然牌 + 需用逢人配数。
@@ -581,10 +633,20 @@ enum AI {
     }
 
     private static func candidates(hand: [Card], level: Int) -> [Candidate] {
-        return genCombos(hand: hand, level: level).compactMap { cs in
-            guard let info = Rules.analyze(cs, level: level) else { return nil }
-            return Candidate(cards: cs, info: info)
+        // 按理牌分组给每张牌标拆损档位，genCombos 同点数优先取
+        // 散牌/低档牌，保证散牌 K♣ 这类候选真的生成出来，
+        // 而不是只有同花顺里的 K♠ 一个代表（v2.0.32）。
+        var prefer: [Int: Int] = [:]
+        for group in groupedHand(hand: hand, level: level) {
+            let tier = Rules.analyze(group, level: level)
+                .map { breakTier(type: $0.type, count: group.count) } ?? 0
+            for c in group { prefer[c.id] = tier }
         }
+        return genCombos(hand: hand, level: level, prefer: prefer)
+            .compactMap { cs in
+                guard let info = Rules.analyze(cs, level: level) else { return nil }
+                return Candidate(cards: cs, info: info)
+            }
     }
 
     // MARK: 领出

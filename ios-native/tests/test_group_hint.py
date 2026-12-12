@@ -41,7 +41,7 @@ def is_wild(c, level):
 BOMB_CLASS = {"bomb", "sflush", "jokerBomb"}
 
 
-def gen_combos(hand, level):
+def gen_combos(hand, level, prefer=None):
     combos, seen = [], set()
 
     def add(cs):
@@ -59,8 +59,10 @@ def gen_combos(hand, level):
     for c in hand:
         if not c[2] and not is_wild(c, level):
             by_rank.setdefault(c[0], []).append(c)
+    prefer = prefer or {}
     for r in by_rank:
-        by_rank[r].sort(key=lambda c: c[1])
+        # 同点数优先取拆损小的牌（散牌优先于成型组合里的牌）
+        by_rank[r].sort(key=lambda c: (prefer.get(c[3], 0), c[1], c[3]))
     ranks = sorted(by_rank)
 
     for r in ranks:
@@ -161,25 +163,40 @@ def gen_combos(hand, level):
     return combos
 
 
+_group_cache = {}
+
+
+def grouped_hand(hand, level):
+    key = (level, tuple(sorted((c[3], c[0], c[1], c[2]) for c in hand)))
+    if key not in _group_cache:
+        if len(_group_cache) > 64:
+            _group_cache.clear()
+        _group_cache[key] = group_hand(hand, level)
+    return _group_cache[key]
+
+
+def break_tier(gtype, count):
+    return {"jokerBomb": 6000, "sflush": 5500,
+            "bomb": 4500 + count * 100, "trioSeq": 3500,
+            "pairSeq": 3000, "straight": 2500, "full": 2000,
+            "trio": 1000, "pair": 600}.get(gtype, 0)
+
+
 def break_penalty(cards, hand, info, level):
-    hand_count, used_count, wild_used = {}, {}, 0
-    for c in hand:
-        if not c[2] and not is_wild(c, level):
-            hand_count[c[0]] = hand_count.get(c[0], 0) + 1
-    for c in cards:
-        if is_wild(c, level):
-            wild_used += 1
-        elif not c[2]:
-            used_count[c[0]] = used_count.get(c[0], 0) + 1
+    """镜像 Engine.swift breakPenalty（v2.0.32）：按理牌分组计价，
+    部分动了成型组合列才罚分，整组出/散牌出不罚。旧逻辑只按
+    同点数张数罚分，拆同花顺不罚、散牌 K 反被误判拆炸弹，
+    导致上家出10提示选同花顺里的 J。"""
+    used_ids = {c[3] for c in cards}
     penalty = 0
-    for r, u in used_count.items():
-        c = hand_count.get(r, 0)
-        if c >= 4 and u < c and info[0] not in BOMB_CLASS:
-            penalty += 600
-        elif c == 3 and u < 3:
-            penalty += 90 if u == 1 else 50
-        elif c == 2 and u == 1:
-            penalty += 70
+    for group in grouped_hand(hand, level):
+        if len(group) <= 1:
+            continue
+        taken = len({c[3] for c in group} & used_ids)
+        if taken == 0 or taken == len(group):
+            continue
+        penalty += break_tier(analyze(group, level)[0], len(group))
+    wild_used = sum(1 for c in cards if is_wild(c, level))
     structured = info[0] in {"full", "straight", "pairSeq", "trioSeq", "sflush"}
     return penalty + wild_used * (40 if structured else 120)
 
@@ -323,6 +340,16 @@ def group_hand(hand, level):
     return sorted(groups, key=lambda g: -score(g, analyze(g, level)))
 
 
+def candidates(hand, level):
+    prefer = {}
+    for group in grouped_hand(hand, level):
+        tier = break_tier(analyze(group, level)[0], len(group))
+        for c in group:
+            prefer[c[3]] = tier
+    return [(cs, analyze(cs, level))
+            for cs in gen_combos(hand, level, prefer)]
+
+
 def follow_cost(cards, hand, info, level):
     if info[0] in BOMB_CLASS:
         return 100000 + int(info[3] * 1000) + info[1]
@@ -334,14 +361,15 @@ def lead_score(cards, hand, info, level):
         return 100000 + int(info[3] * 1000) + info[1]
     pref = {"full": 0, "pairSeq": 0, "trioSeq": 0, "straight": 1,
             "trio": 2, "pair": 3, "single": 4}.get(info[0], 5)
+    # 拆组合代价放大 3 倍（镜像 Swift leadScore）
     return (pref * 10000 + info[1] * 20 - len(cards) * 15
-            + break_penalty(cards, hand, info, level))
+            + break_penalty(cards, hand, info, level) * 3)
 
 
 def hint_advice(hand, last, level, partner_winning=False,
                 partner_remaining=27, opponent_min=27):
     """返回 (combos, pass_advice, note)，镜像 AI.hintAdvice。"""
-    all_c = [(cs, analyze(cs, level)) for cs in gen_combos(hand, level)]
+    all_c = candidates(hand, level)
     finishing = [(cs, i) for cs, i in all_c
                  if len(cs) == len(hand) and can_beat(i, last)]
 
@@ -549,6 +577,43 @@ hand = [C(9), C(9, 2), C(5), W(), C(13), C(12), C(11), C(10), C(6), C(7)]
 combos, _, _ = hint_advice(hand, analyze([C(8), C(8, 2)], L), L)
 check(all(not is_wild(c, L) for c in combos[0]),
       "提示首选不浪费逢人配: %s" % (combos[0],))
+
+# 提示11（v2.0.32 Hayden 截图）：上家出单张10，手里有同花顺
+# （含J）+ 散牌单张K + 小王，提示应选散牌K，不拆同花顺选J；
+# 连点轮换也是散牌在前、拆同花顺的J垫后。
+hand = ([C(10, 0), C(11, 0), C(12, 0), C(13, 0), C(14, 0)]      # 黑桃同花顺
+        + [C(10, 3), C(11, 3), C(12, 3), C(13, 3), C(14, 3)]    # 方块同花顺
+        + [C(3), C(3, 2), C(3, 3), W()]                          # 炸弹
+        + [C(9), C(9, 2), C(6, 1), C(6, 3), XW(), C(13, 2), C(10, 2)])
+combos, advice, _ = hint_advice(hand, analyze([C(10, 1)], L), L)
+check(analyze(combos[0], L) == ("single", 13, 1, 0)
+      and combos[0][0][1] == 2,
+      "出10提示选散牌K不拆同花顺选J: %s" % (combos[0],))
+single_ranks = [c[0][0] for c in combos if analyze(c, L)[0] == "single"]
+check(single_ranks.index(13) < single_ranks.index(11),
+      "轮换散牌K在拆同花顺J之前: %s" % single_ranks)
+
+# 提示12：散牌管不上才拆组合，且拆最小的（出Q，散牌无更大，
+# 只能拆同花顺，选K不选A）
+hand = [C(10, 0), C(11, 0), C(12, 0), C(13, 0), C(14, 0),
+        C(6), C(6, 2), C(3)]
+combos, _, _ = hint_advice(hand, analyze([C(12, 1)], L), L)
+check(analyze(combos[0], L) == ("single", 13, 1, 0),
+      "散牌管不上才拆同花顺且拆最小K: %s" % (combos[0],))
+
+# 提示13：跟对子优先整对列，不拆三张凑对
+hand = [C(9), C(9, 2), C(10), C(10, 2), C(10, 3), C(3), C(4)]
+combos, _, _ = hint_advice(hand, analyze([C(8), C(8, 2)], L), L)
+check(analyze(combos[0], L) == ("pair", 9, 2, 0),
+      "跟对8用整对9不拆三张10: %s" % (combos[0],))
+
+# 提示14：领出不拆同花顺凑牌（有对9散列先出对9）
+hand = [C(3, 0), C(4, 0), C(5, 0), C(6, 0), C(7, 0),
+        C(9), C(9, 2), C(13)]
+combos, _, _ = hint_advice(hand, None, L)
+sf_ids = {c[3] for c in hand[:5]}
+check(not ({c[3] for c in combos[0]} & sf_ids),
+      "领出首选不拆同花顺: %s" % (combos[0],))
 
 # ---- 组内顺序（v2.0.17，Hayden 截图：顺子 2-A-5-4-3、三带二逢人配在最前）----
 def ranks_of(cards):

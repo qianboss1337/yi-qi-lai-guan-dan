@@ -97,7 +97,7 @@ struct LaunchView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.cream.opacity(0.45))
                             .opacity(clamp01((t - 0.9) / 0.5))
-                        Text("v2.0.31")
+                        Text("v2.0.32")
                             .font(.system(size: 13, weight: .semibold,
                                           design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
