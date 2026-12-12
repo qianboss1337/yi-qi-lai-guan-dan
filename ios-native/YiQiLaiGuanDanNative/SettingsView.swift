@@ -18,7 +18,7 @@ struct SettingsView: View {
 
                 panel(landscape: landscape)
                     .frame(maxWidth: min(landscape ? 800 : 540, geo.size.width - 48))
-                    .frame(height: min(landscape ? 352 : 472, geo.size.height - 24))
+                    .frame(height: min(landscape ? 470 : 580, geo.size.height - 24))
                     .padding(.horizontal, landscape ? 36 : 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .transition(.asymmetric(
@@ -86,6 +86,8 @@ struct SettingsView: View {
 
                     sliderRow
 
+                    tableBgSection(landscape: landscape)
+
                     Text("滑杆同时缩放出牌按钮排和四位玩家的倒计时闹钟，按钮排可拖动并记住位置。")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.cream.opacity(0.65))
@@ -101,6 +103,96 @@ struct SettingsView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
         .modifier(GlassPanel())
+    }
+
+    /// 牌桌背景选择（v2.0.26）：方桌4 + 椭圆4 + 经典深蓝，缩略图网格，
+    /// 选中金边高亮，点选立即生效并记住（AppSettings 持久化）。
+    private func tableBgSection(landscape: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.goldLight)
+                    .frame(width: 32, height: 32)
+                    .background(Theme.gold.opacity(0.16), in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.gold.opacity(0.45), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("牌桌背景")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Theme.cream)
+                    Text("当前：\(TableBackgroundOption.option(for: settings.tableBg).name)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.cream.opacity(0.6))
+                }
+                Spacer(minLength: 4)
+            }
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8),
+                               count: landscape ? 5 : 3),
+                spacing: 8) {
+                ForEach(TableBackgroundOption.all) { option in
+                    tableBgThumb(option)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .modifier(GlassRow(cornerRadius: 26))
+    }
+
+    private func tableBgThumb(_ option: TableBackgroundOption) -> some View {
+        let selected = settings.tableBg == option.id
+        return Button {
+            guard !selected else { return }
+            SoundManager.shared.haptic()
+            SoundManager.shared.click()
+            withAnimation(.easeInOut(duration: 0.25)) {
+                settings.tableBg = option.id
+            }
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    if let uiImage = TableBackgroundImage.image(for: option) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Theme.tableGradient
+                        Ellipse()
+                            .strokeBorder(Theme.gold.opacity(0.5), lineWidth: 1.2)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                    }
+                }
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(selected ? Theme.gold
+                                               : Color.white.opacity(0.22),
+                                      lineWidth: selected ? 2.5 : 1))
+                .overlay(alignment: .topTrailing) {
+                    if selected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Theme.gold)
+                            .background(Circle().fill(Color.black.opacity(0.55)))
+                            .padding(3)
+                    }
+                }
+                .shadow(color: selected ? Theme.gold.opacity(0.55) : .clear,
+                        radius: 6)
+
+                Text(option.name)
+                    .font(.system(size: 11, weight: selected ? .bold : .regular))
+                    .foregroundStyle(selected ? Theme.goldLight
+                                              : Theme.cream.opacity(0.75))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private var bgmBinding: Binding<Bool> {

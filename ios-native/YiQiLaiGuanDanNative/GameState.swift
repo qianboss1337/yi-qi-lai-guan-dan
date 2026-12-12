@@ -77,6 +77,8 @@ final class AppSettings: ObservableObject {
             save()
         }
     }
+    /// 牌桌背景选项 id（v2.0.26）：默认方桌1深蓝金边，设置中可切换并记住
+    @Published var tableBg: String { didSet { save() } }
 
     private enum Key {
         static let bgm = "settings.bgm"
@@ -84,6 +86,7 @@ final class AppSettings: ObservableObject {
         static let vib = "settings.vib"
         static let fps = "settings.fps"
         static let scale = "settings.scale"
+        static let tableBg = "settings.tableBg"
     }
 
     init() {
@@ -95,6 +98,8 @@ final class AppSettings: ObservableObject {
         fps = (d.object(forKey: Key.fps) as? Bool) ?? false
         let s = (d.object(forKey: Key.scale) as? Double) ?? 100
         scale = min(130, max(70, s))
+        let bg = d.string(forKey: Key.tableBg) ?? TableBackgroundOption.defaultID
+        tableBg = TableBackgroundOption.option(for: bg).id
     }
 
     private func save() {
@@ -104,6 +109,7 @@ final class AppSettings: ObservableObject {
         d.set(vib, forKey: Key.vib)
         d.set(fps, forKey: Key.fps)
         d.set(scale, forKey: Key.scale)
+        d.set(tableBg, forKey: Key.tableBg)
     }
 }
 

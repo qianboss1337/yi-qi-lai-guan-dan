@@ -247,20 +247,9 @@ struct TableView: View {
     // MARK: - 背景与顶部
 
     private var background: some View {
-        ZStack {
-            Theme.tableGradient
-            Ellipse()
-                .fill(RadialGradient(colors: [Theme.felt.opacity(0.95), Color.clear],
-                                     center: .center, startRadius: 20, endRadius: 520))
-                .padding(.horizontal, 60)
-                .padding(.vertical, 40)
-            Ellipse()
-                .strokeBorder(Theme.gold.opacity(0.28), lineWidth: 1.5)
-                .padding(.horizontal, 90)
-                .padding(.vertical, 56)
-        }
-        .ignoresSafeArea()
-        .contentShape(Rectangle())
+        // 牌桌背景（v2.0.26）：设置中可切换 8 张生成图 + 经典深蓝，
+        // 默认方桌1深蓝金边；图片铺满全屏并叠轻微暗角保对比度。
+        TableBackgroundView(optionID: settings.tableBg)
     }
 
     private func levelText(idx: Int) -> String {
