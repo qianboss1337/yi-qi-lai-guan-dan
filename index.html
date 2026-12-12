@@ -1141,7 +1141,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.3.4">v1.3.4</div>
+      <div class="home-version" aria-label="游戏版本 v1.3.5">v1.3.5</div>
     </div>
 
     <!-- orientation veil: opaque teal cover raised by JS for the whole
@@ -3090,16 +3090,87 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
       e.stopPropagation();
       dismissNoBeatPass();
     });
+    // collateral-damage cost of a suggested play: spending a 逢人配, or
+    // taking some-but-not-all cards out of a pair / trio / bomb / joker pair
+    // still standing in the hand, makes the suggestion worse than an equal
+    // play built from loose cards
+    function breakPenalty(hand, cs){
+      var pen = 0;
+      var cnt = {}, jcnt = {1:0, 2:0};
+      hand.forEach(function(c){
+        if (c.joker) jcnt[c.joker]++;
+        else if (!isWild(c)) cnt[c.rank] = (cnt[c.rank]||0)+1;
+      });
+      var used = {}, jused = {1:0, 2:0};
+      cs.forEach(function(c){
+        if (c.joker) jused[c.joker]++;
+        else if (isWild(c)) pen += 30;
+        else used[c.rank] = (used[c.rank]||0)+1;
+      });
+      Object.keys(used).forEach(function(r){
+        var n = cnt[r]||0, u = used[r];
+        if (u>0 && u<n) pen += (n>=4 ? 120 : n===3 ? 40 : 18);
+      });
+      [1,2].forEach(function(j){ if (jused[j]>0 && jused[j]<jcnt[j]) pen += 25; });
+      return pen;
+    }
+    // two combos with the same type and the same ranks / jokers / wilds are
+    // the same suggestion, however the suits differ — cycling 提示 should
+    // not walk through copies of one play
+    function comboSig(cs, info){
+      var keys = cs.map(function(c){ return c.joker ? 'J'+c.joker : (isWild(c) ? 'W' : 'r'+c.rank); }).sort();
+      return info.type + '|' + keys.join(',');
+    }
+    var lastHintKey = '';
     document.getElementById('btnHint').addEventListener('click', function(){
       if (S.turn!==0 || S.over || S.dealing) return;
       AudioSys.click();
       var last = currentLast();
-      var combos;
-      if (!last || last.seat===0) { var one = findLead(S.hands[0]); combos = one ? [{ cs:one, info:analyze(one) }] : []; }
+      var hand = S.hands[0];
+      // a new trick (or a changed hand) restarts the cycle from the best
+      // suggestion instead of resuming mid-list from the previous trick
+      var key = (!last || last.seat===0) ? 'lead' : (last.seat + ':' + last.info.type + ':' + last.info.main + ':' + last.info.len);
+      key += '|' + hand.length;
+      if (key !== lastHintKey){ hintIdx = 0; lastHintKey = key; }
+      var combos = [], seenSig = {};
+      function pushCombo(cs, info){
+        if (!info) return;
+        var sig = comboSig(cs, info);
+        if (seenSig[sig]) return;
+        seenSig[sig] = true;
+        combos.push({ cs:cs, info:info });
+      }
+      if (!last || last.seat===0) {
+        // leading: offer every sensible lead, best first, and cycle through
+        // them on repeated taps (the old hint always returned the single
+        // findLead play, so cycling did nothing on a lead). Structured
+        // combos come before loose cards, cheap before strong, and plays
+        // that keep pairs / trios intact before ones that break them.
+        // Bombs only appear when nothing else can be led — or when the
+        // bomb is the whole hand and finishes the round.
+        var scored = [];
+        genCombos(hand).forEach(function(cs){ var inf = analyze(cs); if (inf) scored.push({ cs:cs, info:inf }); });
+        var fin = scored.filter(function(u){ return u.cs.length===hand.length; });
+        var nonBomb = scored.filter(function(u){ return !isBombClass(u.info); });
+        var pool = fin.length ? fin : (nonBomb.length ? nonBomb : scored);
+        pool.forEach(function(u){ pushCombo(u.cs, u.info); });
+        var rankPref = {full:0, pairSeq:0, trioSeq:0, straight:1, trio:2, pair:3, single:4};
+        combos.sort(function(a,b){
+          var pa = rankPref[a.info.type]!==undefined?rankPref[a.info.type]:5, pb = rankPref[b.info.type]!==undefined?rankPref[b.info.type]:5;
+          if (pa!==pb) return pa-pb;
+          var ba = breakPenalty(hand, a.cs), bb = breakPenalty(hand, b.cs);
+          if (ba!==bb) return ba-bb;
+          return a.info.main - b.info.main;
+        });
+      }
       else {
-        combos = [];
-        genCombos(S.hands[0]).forEach(function(cs){ var inf = analyze(cs); if (canBeat(inf, last.info)) combos.push({ cs:cs, info:inf }); });
-        combos.sort(function(a,b){ return comboCost(a.info,a.cs)-comboCost(b.info,b.cs); });
+        genCombos(hand).forEach(function(cs){ var inf = analyze(cs); if (canBeat(inf, last.info)) pushCombo(cs, inf); });
+        combos.sort(function(a,b){
+          // a play that empties the hand wins the round — always offer it first
+          var fa = a.cs.length===hand.length ? 0 : 1, fb = b.cs.length===hand.length ? 0 : 1;
+          if (fa!==fb) return fa-fb;
+          return (comboCost(a.info,a.cs) + breakPenalty(hand, a.cs)) - (comboCost(b.info,b.cs) + breakPenalty(hand, b.cs));
+        });
       }
       if (!combos.length){
         if (last && last.seat!==0){
@@ -3235,39 +3306,65 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
       };
     }
     // 一键理: group the hand into playable combos — bombs first, then 5/6-card
-    // combos (三带二 / 顺子 / 连对 / 钢板), then trios and pairs, singles last.
+    // combos (三带二 / 顺子 / 连对 / 钢板), then 三带二 merged from a leftover
+    // trio + pair, then trios and pairs, singles last. Two refinements over
+    // the plain greedy version:
+    //  · combo extraction is scored, not lowest-main-first: a candidate that
+    //    spends a 逢人配 or breaks a pair / trio / bomb still standing in the
+    //    remaining hand costs extra, so the pull keeps the hand's structure
+    //    intact; longer combos win ties, then the lower main.
+    //  · 逢人配 stays out of the plain rank groups: combos may spend it, but
+    //    a leftover wild remains a single flexible card instead of being
+    //    locked into a 级牌 pair or trio.
     // Returns an array of columns, each an array of cards. This visibly differs
     // from the plain strength sort the hand is dealt in, which is why the old
     // sort-only 一键理 looked like it did nothing.
     function computeGroups(hand){
       var rest = hand.slice();
-      var groups = [];
+      var groups = [];   // { cards:[...], info:{...} }
       function pull(cards){
         var ids = {}; cards.forEach(function(c){ ids[c.id]=true; });
         rest = rest.filter(function(c){ return !ids[c.id]; });
-        groups.push(cards.slice());
+        groups.push({ cards: cards.slice(), info: analyze(cards) });
+      }
+      function groupScore(cs, info){
+        var score = -cs.length * 4 + info.main * 0.5;
+        var cnt = {}, used = {};
+        rest.forEach(function(c){ if (!c.joker && !isWild(c)) cnt[c.rank] = (cnt[c.rank]||0)+1; });
+        cs.forEach(function(c){
+          if (isWild(c)) score += 50;
+          else if (!c.joker) used[c.rank] = (used[c.rank]||0)+1;
+        });
+        Object.keys(used).forEach(function(r){
+          var n = cnt[r]||0, u = used[r];
+          if (u>0 && u<n) score += (n>=4 ? 80 : n===3 ? 30 : 15);
+        });
+        return score;
       }
       var byRank = {}, jokers = [];
-      rest.forEach(function(c){ if (c.joker) jokers.push(c); else (byRank[c.rank]=byRank[c.rank]||[]).push(c); });
+      rest.forEach(function(c){
+        if (c.joker) jokers.push(c);
+        else if (!isWild(c)) (byRank[c.rank]=byRank[c.rank]||[]).push(c);
+      });
       if (jokers.length===4) pull(jokers);
       Object.keys(byRank).map(Number).sort(function(a,b){ return rankStrength(b)-rankStrength(a); }).forEach(function(r){
         if (byRank[r].length>=4) pull(byRank[r]);
       });
       var guard = 0;
-      while (rest.length>=5 && guard++<10){
+      while (rest.length>=5 && guard++<12){
         var combos = genCombos(rest).filter(function(cs){
           if (cs.length<5) return false;
           var t = analyze(cs).type;
           return t==='full' || t==='straight' || t==='pairSeq' || t==='trioSeq' || t==='sflush';
         });
         if (!combos.length) break;
-        var scoredG = combos.map(function(cs){ return { cs:cs, info:analyze(cs) }; });
-        scoredG.sort(function(a,b){ return a.info.main - b.info.main; });
+        var scoredG = combos.map(function(cs){ var info = analyze(cs); return { cs:cs, info:info, score: groupScore(cs, info) }; });
+        scoredG.sort(function(a,b){ return a.score - b.score; });
         pull(scoredG[0].cs);
       }
       [3,2].forEach(function(size){
         var g2 = {};
-        rest.forEach(function(c){ if (!c.joker) (g2[c.rank]=g2[c.rank]||[]).push(c); });
+        rest.forEach(function(c){ if (!c.joker && !isWild(c)) (g2[c.rank]=g2[c.rank]||[]).push(c); });
         Object.keys(g2).map(Number).sort(function(a,b){ return rankStrength(b)-rankStrength(a); }).forEach(function(r){
           if (g2[r].length>=size) pull(g2[r].slice(0,size));
         });
@@ -3276,8 +3373,24 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
           if (js.length>=2) pull(js.slice(0,2));
         });
       });
-      rest.slice().sort(function(a,b){ return strength(b)-strength(a) || a.suit-b.suit; }).forEach(function(c){ groups.push([c]); });
-      return groups;
+      // merge leftover pairs into leftover trios to form 三带二 groups: the
+      // weakest pair attaches first, and joker pairs never merge (they can't
+      // be the pair of a full house)
+      var pairGroups = groups.filter(function(g){ return g.info && g.info.type==='pair' && !g.cards.some(function(c){ return c.joker; }); })
+        .sort(function(a,b){ return a.info.main - b.info.main; });
+      var trioGroups = groups.filter(function(g){ return g.info && g.info.type==='trio'; });
+      trioGroups.forEach(function(g){
+        if (!pairGroups.length) return;
+        var pg = pairGroups[0];
+        var merged = g.cards.concat(pg.cards);
+        var minfo = analyze(merged);
+        if (!minfo || minfo.type!=='full') return;
+        pairGroups.shift();
+        groups.splice(groups.indexOf(pg), 1);
+        g.cards = merged; g.info = minfo;
+      });
+      rest.slice().sort(function(a,b){ return strength(b)-strength(a) || a.suit-b.suit; }).forEach(function(c){ groups.push({ cards:[c], info: analyze([c]) }); });
+      return groups.map(function(g){ return g.cards; });
     }
     document.getElementById('btnSort').addEventListener('click', function(){
       AudioSys.click();
