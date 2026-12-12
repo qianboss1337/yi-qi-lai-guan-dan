@@ -1,0 +1,223 @@
+import SwiftUI
+import UIKit
+
+/// 全局配色：深蓝金边牌桌风格（液态玻璃只在设置页，牌桌按钮一律深蓝金边）。
+enum Theme {
+    static let navyDeep = Color(red: 0.02, green: 0.05, blue: 0.12)
+    static let navy = Color(red: 0.04, green: 0.10, blue: 0.22)
+    static let navyLight = Color(red: 0.10, green: 0.19, blue: 0.38)
+    static let felt = Color(red: 0.03, green: 0.16, blue: 0.18)
+    static let gold = Color(red: 0.98, green: 0.72, blue: 0.18)
+    static let goldLight = Color(red: 1.0, green: 0.87, blue: 0.48)
+    static let goldDark = Color(red: 0.72, green: 0.50, blue: 0.12)
+    static let cream = Color(red: 1.0, green: 0.97, blue: 0.90)
+    static let cardRed = Color(red: 0.85, green: 0.10, blue: 0.16)
+    static let cardBlack = Color(red: 0.08, green: 0.10, blue: 0.16)
+
+    static var tableGradient: LinearGradient {
+        LinearGradient(colors: [navyLight, navy, navyDeep],
+                       startPoint: .top, endPoint: .bottom)
+    }
+    static var goldGradient: LinearGradient {
+        LinearGradient(colors: [goldLight, gold, goldDark],
+                       startPoint: .top, endPoint: .bottom)
+    }
+    static var goldBorder: LinearGradient {
+        LinearGradient(colors: [goldLight, goldDark, goldLight],
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// 深蓝金边普通按钮（牌桌右上角/操作排用，绝不用液态玻璃）。
+struct NavyGoldButtonStyle: ButtonStyle {
+    var prominent: Bool = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(prominent ? Color(red: 0.25, green: 0.15, blue: 0.0)
+                                       : Theme.goldLight)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(prominent
+                          ? AnyShapeStyle(Theme.goldGradient)
+                          : AnyShapeStyle(LinearGradient(
+                                colors: [Theme.navyLight, Theme.navy],
+                                startPoint: .top, endPoint: .bottom))))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Theme.goldBorder, lineWidth: 1.2))
+            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+            .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+    }
+}
+
+/// Hayden 原小丑图：Bundle 内 JokerBig.b64 / JokerSmall.b64（文本 base64 jpeg）。
+/// 解码后缓存；资源缺失时返回 nil，牌面回退文字「大王/小王」。
+enum JokerImage {
+    static let big: UIImage? = load("JokerBig")
+    static let small: UIImage? = load("JokerSmall")
+
+    private static func load(_ name: String) -> UIImage? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "b64"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return nil
+        }
+        let cleaned = text.filter { !$0.isWhitespace }
+        guard let data = Data(base64Encoded: cleaned) else { return nil }
+        return UIImage(data: data)
+    }
+}
+
+/// 通用牌面（不依赖 Card 构造方式，首页漂浮牌也用它）。
+/// joker: 0 普通牌 / 1 小王 / 2 大王。levelBadge: 级牌或逢人配角标文字。
+struct CardFaceView: View {
+    var rankText: String
+    var suitText: String
+    var isRed: Bool
+    var joker: Int = 0
+    var width: CGFloat = 54
+    var selected: Bool = false
+    var levelBadge: String? = nil
+
+    private var height: CGFloat { width * 1.42 }
+    private var ink: Color { isRed ? Theme.cardRed : Theme.cardBlack }
+    private var cornerRadius: CGFloat { max(4, width * 0.12) }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .fill(LinearGradient(colors: [Color.white,
+                                              Color(red: 0.96, green: 0.94, blue: 0.88)],
+                                     startPoint: .top, endPoint: .bottom))
+            if joker != 0 {
+                jokerFace
+            } else {
+                normalFace
+            }
+            if let badge = levelBadge {
+                Text(badge)
+                    .font(.system(size: max(8, width * 0.20), weight: .heavy))
+                    .foregroundStyle(Color(red: 0.30, green: 0.18, blue: 0.0))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Theme.goldGradient, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.goldDark, lineWidth: 0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .topTrailing)
+                    .padding(width * 0.05)
+            }
+        }
+        .frame(width: width, height: height)
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .strokeBorder(selected ? Theme.gold : Color.black.opacity(0.25),
+                              lineWidth: selected ? 2.4 : 0.8))
+        .shadow(color: selected ? Theme.gold.opacity(0.65) : .black.opacity(0.4),
+                radius: selected ? 7 : 3, y: 2)
+    }
+
+    private var normalFace: some View {
+        ZStack {
+            VStack(spacing: -width * 0.04) {
+                Text(rankText)
+                    .font(.system(size: width * 0.34, weight: .heavy, design: .rounded))
+                Text(suitText)
+                    .font(.system(size: width * 0.30))
+            }
+            .foregroundStyle(ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.leading, width * 0.09)
+            .padding(.top, width * 0.05)
+
+            Text(suitText)
+                .font(.system(size: width * 0.62))
+                .foregroundStyle(ink.opacity(0.92))
+                .offset(x: width * 0.10, y: height * 0.16)
+        }
+    }
+
+    @ViewBuilder
+    private var jokerFace: some View {
+        let image = joker == 2 ? JokerImage.big : JokerImage.small
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+            // 左上角小字标注，图片上也看得清大小王
+            Text(joker == 2 ? "大王" : "小王")
+                .font(.system(size: max(8, width * 0.19), weight: .heavy))
+                .foregroundStyle(joker == 2 ? Theme.goldLight : Color.white)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 1)
+                .background(Color.black.opacity(0.62), in: Capsule())
+                .overlay(Capsule().strokeBorder(
+                    joker == 2 ? Theme.gold : Color.white.opacity(0.7), lineWidth: 0.8))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .padding(width * 0.05)
+        } else {
+            // 兜底：无图时文字牌面
+            VStack(spacing: width * 0.06) {
+                Text(joker == 2 ? "大" : "小")
+                    .font(.system(size: width * 0.44, weight: .black))
+                Text("王")
+                    .font(.system(size: width * 0.44, weight: .black))
+                Text(joker == 2 ? "JOKER" : "joker")
+                    .font(.system(size: width * 0.16, weight: .bold))
+            }
+            .foregroundStyle(joker == 2 ? Theme.cardRed : Theme.cardBlack)
+        }
+    }
+}
+
+/// 单张牌视图。levelRank 为本局级牌点数（2...14），用于角标：
+/// 红桃级牌 = 逢人配，其余级牌标「级」。
+struct CardView: View {
+    var card: Card
+    var width: CGFloat = 54
+    var selected: Bool = false
+    var levelRank: Int? = nil
+
+    private var badge: String? {
+        guard let level = levelRank, card.joker == 0, card.rank == level else {
+            return nil
+        }
+        return card.suit == 1 ? "配" : "级"
+    }
+
+    var body: some View {
+        CardFaceView(rankText: card.rankText,
+                     suitText: card.suitText,
+                     isRed: card.isRed,
+                     joker: card.joker,
+                     width: width,
+                     selected: selected,
+                     levelBadge: badge)
+    }
+}
+
+/// 牌背：深蓝底金边菱形纹。
+struct CardBackView: View {
+    var width: CGFloat = 34
+    private var height: CGFloat { width * 1.42 }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: max(3, width * 0.12))
+                .fill(LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: max(2, width * 0.09))
+                .strokeBorder(Theme.gold.opacity(0.85), lineWidth: 1.1)
+                .padding(width * 0.09)
+            Image(systemName: "diamond.fill")
+                .font(.system(size: width * 0.34))
+                .foregroundStyle(Theme.gold.opacity(0.9))
+        }
+        .frame(width: width, height: height)
+        .overlay(
+            RoundedRectangle(cornerRadius: max(3, width * 0.12))
+                .strokeBorder(Color.black.opacity(0.35), lineWidth: 0.8))
+        .shadow(color: .black.opacity(0.4), radius: 2.5, y: 1.5)
+    }
+}

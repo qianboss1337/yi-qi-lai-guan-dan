@@ -1,0 +1,732 @@
+import SwiftUI
+
+/// 牌桌：四家布局、出牌区、手牌（滑动选牌）、可拖动操作按钮排、
+/// 倒计时闹钟、气泡、炸弹特效、发牌/进贡/结算面板。
+/// 右上角按钮排为深蓝金边普通按钮（不用液态玻璃）。
+struct TableView: View {
+    @ObservedObject var vm: GameViewModel
+    @ObservedObject var settings: AppSettings
+    var onRules: () -> Void
+    var onSettings: () -> Void
+
+    // 操作按钮排拖动位置（记住）
+    @AppStorage("actionBarOffsetX") private var actionOffsetX: Double = 0
+    @AppStorage("actionBarOffsetY") private var actionOffsetY: Double = 0
+    @State private var actionDrag: CGSize = .zero
+
+    // 滑动选牌：本次手势已划过的牌，避免重复切换
+    @State private var dragVisited: Set<Int> = []
+
+    // 炸弹特效动画
+    @State private var bombScale: CGFloat = 0.5
+    @State private var bombOpacity: Double = 0
+
+    private var scaleFactor: CGFloat { CGFloat(settings.scale) / 100.0 }
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let landscape = w > h
+            let cardW: CGFloat = landscape ? min(58, max(44, w / 15.5))
+                                           : min(50, max(38, w / 11.5))
+            let handH: CGFloat = cardW * 1.42 + 30
+
+            ZStack {
+                background
+                    .onTapGesture { vm.clearSelection() }
+
+                levelPanel
+                    .position(x: 86, y: 52)
+                topRightButtons
+                    .position(x: w - 148, y: 34)
+
+                // 四家座位
+                seatBadge(seat: 2).position(x: w / 2, y: 46)
+                seatBadge(seat: 1).position(x: 62, y: h * 0.40)
+                seatBadge(seat: 3).position(x: w - 62, y: h * 0.40)
+                seatBadge(seat: 0).position(x: 62, y: h - handH - 34)
+
+                // 气泡
+                bubbleView(seat: 2).position(x: w / 2, y: 92)
+                bubbleView(seat: 1).position(x: 128, y: h * 0.40 - 44)
+                bubbleView(seat: 3).position(x: w - 128, y: h * 0.40 - 44)
+                bubbleView(seat: 0).position(x: 140, y: h - handH - 66)
+
+                // 各座位最近出牌
+                playedZone(seat: 2).position(x: w / 2, y: h * 0.27)
+                playedZone(seat: 1).position(x: w * 0.25, y: h * 0.42)
+                playedZone(seat: 3).position(x: w * 0.75, y: h * 0.42)
+                playedZone(seat: 0).position(x: w / 2, y: h - handH - 52)
+
+                if !vm.message.isEmpty {
+                    messagePill.position(x: w / 2, y: h * 0.52)
+                }
+
+                if vm.phase == .playing {
+                    clockView.position(clockPosition(w: w, h: h, handH: handH))
+                }
+
+                bottomControls
+                    .position(x: 168, y: h - handH - 96)
+
+                actionCluster
+                    .position(x: w - 150 + CGFloat(actionOffsetX) + actionDrag.width,
+                              y: h - handH - 58 + CGFloat(actionOffsetY) + actionDrag.height)
+
+                handArea(width: w, cardW: cardW)
+                    .frame(width: w, height: handH)
+                    .position(x: w / 2, y: h - handH / 2)
+
+                if !vm.bombFx.isEmpty {
+                    bombFxView.position(x: w / 2, y: h * 0.38)
+                }
+
+                if vm.phase == .dealing {
+                    dealingOverlay(w: w, h: h)
+                }
+                if vm.phase == .tribute && !vm.tributeNote.isEmpty {
+                    tributePanel.position(x: w / 2, y: h * 0.44)
+                }
+                if vm.phase == .settlement {
+                    settlementOverlay(w: w, h: h)
+                }
+            }
+            .frame(width: w, height: h)
+        }
+        .onChange(of: vm.bombFx) { _, newValue in
+            guard !newValue.isEmpty else { return }
+            bombScale = 0.45
+            bombOpacity = 0
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
+                bombScale = 1.12
+                bombOpacity = 1
+            }
+            withAnimation(.easeOut(duration: 0.35).delay(0.85)) {
+                bombScale = 1.0
+                bombOpacity = 0
+            }
+        }
+    }
+
+    // MARK: - 背景与顶部
+
+    private var background: some View {
+        ZStack {
+            Theme.tableGradient
+            Ellipse()
+                .fill(RadialGradient(colors: [Theme.felt.opacity(0.95), Color.clear],
+                                     center: .center, startRadius: 20, endRadius: 520))
+                .padding(.horizontal, 60)
+                .padding(.vertical, 40)
+            Ellipse()
+                .strokeBorder(Theme.gold.opacity(0.28), lineWidth: 1.5)
+                .padding(.horizontal, 90)
+                .padding(.vertical, 56)
+        }
+        .ignoresSafeArea()
+        .contentShape(Rectangle())
+    }
+
+    private func levelText(idx: Int) -> String {
+        // teamLevelIdx 为级别下标（0=2 … 12=A）；若已是点数亦可兼容
+        let rank = idx <= 12 ? idx + 2 : idx
+        switch rank {
+        case 11: return "J"
+        case 12: return "Q"
+        case 13: return "K"
+        case 14: return "A"
+        default: return "\(rank)"
+        }
+    }
+
+    private var levelPanel: some View {
+        let ours = vm.teamLevelIdx.count > 0 ? levelText(idx: vm.teamLevelIdx[0]) : "2"
+        let theirs = vm.teamLevelIdx.count > 1 ? levelText(idx: vm.teamLevelIdx[1]) : "2"
+        return VStack(alignment: .leading, spacing: 2) {
+            Text("我方 \(ours) · 对方 \(theirs)")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.goldLight)
+            Text("本局打 \(vm.levelText) · 逢人配 ♥\(vm.levelText)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.cream.opacity(0.85))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Theme.navy.opacity(0.82), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(Theme.gold.opacity(0.65), lineWidth: 1))
+    }
+
+    private var topRightButtons: some View {
+        HStack(spacing: 8) {
+            topButton("规则", icon: "book.fill") { onRules() }
+            topButton("设置", icon: "gearshape.fill") { onSettings() }
+            topButton("首页", icon: "house.fill") { vm.goHome() }
+            topButton("重开", icon: "arrow.counterclockwise") { vm.restartRound() }
+        }
+    }
+
+    private func topButton(_ title: String, icon: String,
+                           action: @escaping () -> Void) -> some View {
+        Button {
+            SoundManager.shared.click()
+            SoundManager.shared.haptic()
+            action()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                Text(title)
+            }
+            .font(.system(size: 13.5, weight: .bold))
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+        }
+        .buttonStyle(NavyGoldButtonStyle())
+    }
+
+    private var messagePill: some View {
+        Text(vm.message)
+            .font(.system(size: 14.5, weight: .bold))
+            .foregroundStyle(Theme.cream)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(Color.black.opacity(0.45), in: Capsule())
+            .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.55), lineWidth: 1))
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 460)
+            .allowsHitTesting(false)
+    }
+
+    // MARK: - 座位 / 气泡 / 闹钟
+
+    private func handCount(_ seat: Int) -> Int {
+        guard seat >= 0, seat < vm.hands.count else { return 0 }
+        return vm.hands[seat].count
+    }
+
+    private func seatName(_ seat: Int) -> String {
+        guard seat >= 0, seat < vm.names.count, !vm.names[seat].isEmpty else {
+            return seat == 0 ? "我" : "玩家\(seat)"
+        }
+        return vm.names[seat]
+    }
+
+    private func finishLabel(_ seat: Int) -> String? {
+        guard let i = vm.finished.firstIndex(of: seat) else { return nil }
+        let labels = ["头游", "二游", "三游", "末游"]
+        return i < labels.count ? labels[i] : nil
+    }
+
+    private func seatBadge(seat: Int) -> some View {
+        let isCurrent = vm.phase == .playing && vm.currentSeat == seat
+        let isOurs = seat == 0 || seat == 2
+        let name = seatName(seat)
+        return HStack(spacing: 8) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(
+                        colors: isOurs ? [Theme.goldLight, Theme.goldDark]
+                                       : [Theme.navyLight, Theme.navy],
+                        startPoint: .top, endPoint: .bottom))
+                Text(String(name.prefix(1)))
+                    .font(.system(size: 19, weight: .black))
+                    .foregroundStyle(isOurs ? Color(red: 0.28, green: 0.17, blue: 0.0)
+                                            : Theme.cream)
+            }
+            .frame(width: 42, height: 42)
+            .overlay(Circle().strokeBorder(
+                isCurrent ? Theme.goldLight : Theme.gold.opacity(0.6),
+                lineWidth: isCurrent ? 3 : 1.4))
+            .shadow(color: isCurrent ? Theme.gold.opacity(0.8) : .black.opacity(0.4),
+                    radius: isCurrent ? 10 : 3)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(isCurrent ? Theme.goldLight : Theme.cream)
+                    .lineLimit(1)
+                if let label = finishLabel(seat) {
+                    Text(label)
+                        .font(.system(size: 11.5, weight: .heavy))
+                        .foregroundStyle(Theme.gold)
+                } else {
+                    Text("剩 \(handCount(seat)) 张")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Theme.cream.opacity(0.75))
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(isCurrent ? 0.42 : 0.30),
+                    in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .strokeBorder(isCurrent ? Theme.gold : Color.clear, lineWidth: 1.4))
+        .scaleEffect(isCurrent ? 1.06 : 1.0)
+        .animation(.easeInOut(duration: 0.25), value: isCurrent)
+    }
+
+    @ViewBuilder
+    private func bubbleView(seat: Int) -> some View {
+        if let text = vm.bubble[seat], !text.isEmpty {
+            Text(text)
+                .font(.system(size: 13.5, weight: .bold))
+                .foregroundStyle(Color(red: 0.12, green: 0.14, blue: 0.20))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.white, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.gold, lineWidth: 1.6))
+                .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                .lineLimit(1)
+                .allowsHitTesting(false)
+                .transition(.scale(scale: 0.7).combined(with: .opacity))
+        }
+    }
+
+    private func clockPosition(w: CGFloat, h: CGFloat, handH: CGFloat) -> CGPoint {
+        switch vm.currentSeat {
+        case 1: return CGPoint(x: 128, y: h * 0.40)
+        case 2: return CGPoint(x: w / 2 + 108, y: 46)
+        case 3: return CGPoint(x: w - 128, y: h * 0.40)
+        default: return CGPoint(x: 140, y: h - handH - 34)
+        }
+    }
+
+    private var clockView: some View {
+        let urgent = vm.countdown <= 5
+        let size: CGFloat = 46 * scaleFactor
+        return ZStack {
+            Circle()
+                .fill(LinearGradient(colors: [Color.white,
+                                              Color(red: 0.94, green: 0.92, blue: 0.86)],
+                                     startPoint: .top, endPoint: .bottom))
+            Circle()
+                .strokeBorder(urgent ? Color.red : Theme.goldDark,
+                              lineWidth: max(2.5, 3.5 * scaleFactor))
+            VStack(spacing: -2) {
+                Image(systemName: "alarm.fill")
+                    .font(.system(size: 11 * scaleFactor, weight: .bold))
+                    .foregroundStyle(urgent ? Color.red : Theme.goldDark)
+                Text("\(max(0, vm.countdown))")
+                    .font(.system(size: 19 * scaleFactor, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(urgent ? Color.red : Theme.cardBlack)
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: urgent ? Color.red.opacity(0.55) : .black.opacity(0.4),
+                radius: 6, y: 2)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: - 出牌区
+
+    @ViewBuilder
+    private func playedZone(seat: Int) -> some View {
+        if let record = vm.tablePlays[seat] {
+            let isLast = vm.lastPlay?.seat == seat && record.combo != nil
+            if record.combo == nil {
+                Text("不出")
+                    .font(.system(size: 17, weight: .heavy))
+                    .foregroundStyle(Theme.cream.opacity(0.9))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.42), in: Capsule())
+                    .overlay(Capsule().strokeBorder(
+                        Theme.cream.opacity(0.35), lineWidth: 1))
+                    .allowsHitTesting(false)
+            } else {
+                VStack(spacing: 3) {
+                    miniCards(record.cards, highlight: isLast)
+                    if let combo = record.combo, !combo.name.isEmpty {
+                        Text(combo.name)
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundStyle(isLast ? Theme.goldLight
+                                                    : Theme.cream.opacity(0.8))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.4), in: Capsule())
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func miniCards(_ cards: [Card], highlight: Bool) -> some View {
+        let cardW: CGFloat = 36
+        let step: CGFloat = cards.count > 6 ? 15 : 19
+        let totalW = cardW + CGFloat(max(0, cards.count - 1)) * step
+        return ZStack {
+            ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+                CardView(card: card, width: cardW,
+                         selected: highlight, levelRank: vm.roundLevel)
+                    .offset(x: CGFloat(index) * step - (totalW - cardW) / 2)
+            }
+        }
+        .frame(width: totalW, height: cardW * 1.42)
+    }
+
+    private var bombFxView: some View {
+        Text(vm.bombFx)
+            .font(.system(size: 54, weight: .black, design: .rounded))
+            .foregroundStyle(Theme.goldGradient)
+            .shadow(color: Color.orange.opacity(0.9), radius: 18)
+            .shadow(color: .black.opacity(0.65), radius: 4, y: 3)
+            .scaleEffect(bombScale)
+            .opacity(bombOpacity)
+            .allowsHitTesting(false)
+    }
+
+    // MARK: - 操作按钮
+
+    private var canPass: Bool {
+        guard vm.isPlayerTurn, !vm.trustee else { return false }
+        guard let last = vm.lastPlay else { return false }
+        return last.seat != 0
+    }
+
+    private var actionCluster: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Theme.goldLight.opacity(0.85))
+                .padding(.horizontal, 22)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.35), in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.5), lineWidth: 1))
+                .gesture(
+                    DragGesture()
+                        .onChanged { value in actionDrag = value.translation }
+                        .onEnded { value in
+                            actionOffsetX += Double(value.translation.width)
+                            actionOffsetY += Double(value.translation.height)
+                            actionDrag = .zero
+                        })
+            HStack(spacing: 10) {
+                actionButton("提示", prominent: false,
+                             enabled: vm.isPlayerTurn && !vm.trustee) { vm.hint() }
+                actionButton("不出", prominent: false, enabled: canPass) { vm.pass() }
+                actionButton("出牌", prominent: true,
+                             enabled: vm.isPlayerTurn && !vm.trustee
+                                 && vm.canPlaySelected) { vm.playSelected() }
+            }
+        }
+        .scaleEffect(scaleFactor)
+    }
+
+    private func actionButton(_ title: String, prominent: Bool, enabled: Bool,
+                              action: @escaping () -> Void) -> some View {
+        Button {
+            SoundManager.shared.haptic()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 19, weight: .black, design: .rounded))
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(NavyGoldButtonStyle(prominent: prominent))
+        .disabled(!enabled)
+        .opacity(enabled ? 1.0 : 0.42)
+    }
+
+    private var bottomControls: some View {
+        HStack(spacing: 8) {
+            Button {
+                SoundManager.shared.click()
+                vm.setTrustee(!vm.trustee)
+            } label: {
+                Text(vm.trustee ? "恢复" : "托管")
+                    .font(.system(size: 15, weight: .bold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+            }
+            .buttonStyle(NavyGoldButtonStyle(prominent: vm.trustee))
+
+            Button {
+                SoundManager.shared.click()
+                vm.sortToggle()
+            } label: {
+                Text(vm.grouped ? "还原" : "理牌")
+                    .font(.system(size: 15, weight: .bold))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+            }
+            .buttonStyle(NavyGoldButtonStyle())
+
+            // 花色按钮：一键选取该花色同花顺
+            ForEach(0..<4, id: \.self) { suit in
+                suitButton(suit: suit)
+            }
+        }
+    }
+
+    private func suitButton(suit: Int) -> some View {
+        let symbols = ["♠", "♥", "♣", "♦"]
+        let red = suit == 1 || suit == 3
+        return Button {
+            SoundManager.shared.click()
+            vm.selectSuitFlush(suit: suit)
+        } label: {
+            Text(symbols[suit])
+                .font(.system(size: 19, weight: .bold))
+                .foregroundStyle(red ? Color(red: 1.0, green: 0.42, blue: 0.48)
+                                     : Theme.cream)
+                .frame(width: 40, height: 40)
+        }
+        .buttonStyle(NavyGoldButtonStyle())
+        .disabled(!vm.isPlayerTurn || vm.trustee)
+        .opacity(vm.isPlayerTurn && !vm.trustee ? 1.0 : 0.55)
+    }
+
+    // MARK: - 玩家手牌
+
+    private var myHand: [Card] {
+        vm.hands.count > 0 ? vm.hands[0] : []
+    }
+
+    @ViewBuilder
+    private func handArea(width: CGFloat, cardW: CGFloat) -> some View {
+        if vm.grouped {
+            groupedHand(width: width, cardW: cardW)
+        } else {
+            normalHand(width: width, cardW: cardW)
+        }
+    }
+
+    private func normalHand(width: CGFloat, cardW: CGFloat) -> some View {
+        let hand = myHand
+        let n = hand.count
+        let avail = width - 28
+        let step: CGFloat = n > 1
+            ? min(cardW * 0.64, (avail - cardW) / CGFloat(n - 1))
+            : 0
+        let totalW = cardW + CGFloat(max(0, n - 1)) * step
+        let startX = (width - totalW) / 2
+        return ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+            ForEach(Array(hand.enumerated()), id: \.offset) { index, card in
+                let isSel = vm.selected.contains(card.id)
+                CardView(card: card, width: cardW, selected: isSel,
+                         levelRank: vm.roundLevel)
+                    .position(x: startX + CGFloat(index) * step + cardW / 2,
+                              y: cardW * 0.71 + 22 - (isSel ? 16 : 0))
+                    .animation(.easeOut(duration: 0.14), value: isSel)
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard n > 0, !vm.trustee else { return }
+                    let x = value.location.x
+                    guard x >= startX - 12,
+                          x <= startX + CGFloat(n - 1) * step + cardW + 12 else {
+                        return
+                    }
+                    let raw = step > 0 ? Int((x - startX) / step) : 0
+                    let index = min(max(raw, 0), n - 1)
+                    let card = hand[index]
+                    if !dragVisited.contains(card.id) {
+                        dragVisited.insert(card.id)
+                        vm.toggleSelect(card)
+                        SoundManager.shared.click()
+                    }
+                }
+                .onEnded { _ in dragVisited.removeAll() })
+    }
+
+    /// 一键理分组显示（简化版）：按点数分列，同点数竖向叠放，
+    /// 列底小标签标牌型（炸弹/三张/对子/单张/王）。点按切换选中。
+    private func groupedHand(width: CGFloat, cardW: CGFloat) -> some View {
+        let groups = groupedColumns()
+        let cols = max(groups.count, 1)
+        let avail = width - 28
+        let step: CGFloat = cols > 1
+            ? min(cardW * 0.92, (avail - cardW) / CGFloat(cols - 1))
+            : 0
+        let totalW = cardW + CGFloat(cols - 1) * step
+        let startX = (width - totalW) / 2
+        return ZStack {
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { vm.clearSelection() }
+            ForEach(Array(groups.enumerated()), id: \.offset) { colIndex, group in
+                let cx = startX + CGFloat(colIndex) * step + cardW / 2
+                ForEach(Array(group.cards.enumerated()), id: \.offset) { row, card in
+                    let isSel = vm.selected.contains(card.id)
+                    // 列底对齐、向上叠放，炸弹列再高也不会溢出屏幕底部
+                    let baseY = cardW * 0.71 + 18
+                    let rowY = baseY - CGFloat(group.cards.count - 1 - row) * 14
+                    CardView(card: card, width: cardW, selected: isSel,
+                             levelRank: vm.roundLevel)
+                        .position(x: cx, y: rowY - (isSel ? 10 : 0))
+                        .onTapGesture {
+                            guard !vm.trustee else { return }
+                            vm.toggleSelect(card)
+                            SoundManager.shared.click()
+                        }
+                }
+                Text(group.label)
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(Theme.goldLight)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.5),
+                                                    lineWidth: 0.8))
+                    .position(x: cx, y: cardW * 1.42 + 20)
+            }
+        }
+    }
+
+    private struct HandGroup {
+        var cards: [Card]
+        var label: String
+    }
+
+    private func groupedColumns() -> [HandGroup] {
+        var order: [Int] = []
+        var map: [Int: [Card]] = [:]
+        for card in myHand {
+            let key = card.joker != 0 ? 100 + card.joker : card.rank
+            if map[key] == nil {
+                order.append(key)
+                map[key] = []
+            }
+            map[key]?.append(card)
+        }
+        return order.map { key in
+            let cards = map[key] ?? []
+            let label: String
+            if key >= 100 {
+                label = cards.count >= 2 ? "王炸" : "王"
+            } else if cards.count >= 4 {
+                label = "炸弹"
+            } else if cards.count == 3 {
+                label = "三张"
+            } else if cards.count == 2 {
+                label = "对子"
+            } else {
+                label = "单张"
+            }
+            return HandGroup(cards: cards, label: label)
+        }
+    }
+
+    // MARK: - 阶段面板
+
+    private func dealingOverlay(w: CGFloat, h: CGFloat) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let cycle = t.truncatingRemainder(dividingBy: 1.2) / 1.2
+            ZStack {
+                Color.black.opacity(0.28).ignoresSafeArea()
+                ForEach(0..<4, id: \.self) { seat in
+                    let target = dealTarget(seat: seat, w: w, h: h)
+                    let local = min(max(cycle * 1.5 - Double(seat) * 0.12, 0), 1)
+                    CardBackView(width: 40)
+                        .position(x: w / 2 + (target.x - w / 2) * CGFloat(local),
+                                  y: h / 2 + (target.y - h / 2) * CGFloat(local))
+                        .opacity(1.0 - local * 0.25)
+                }
+                VStack(spacing: 6) {
+                    Text("发牌中…")
+                        .font(.system(size: 24, weight: .black, design: .rounded))
+                        .foregroundStyle(Theme.goldGradient)
+                    Text("点按跳过")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.cream.opacity(0.8))
+                }
+                .position(x: w / 2, y: h * 0.62)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { vm.skipDeal() }
+        }
+    }
+
+    private func dealTarget(seat: Int, w: CGFloat, h: CGFloat) -> CGPoint {
+        switch seat {
+        case 1: return CGPoint(x: 70, y: h * 0.40)
+        case 2: return CGPoint(x: w / 2, y: 56)
+        case 3: return CGPoint(x: w - 70, y: h * 0.40)
+        default: return CGPoint(x: w / 2, y: h - 70)
+        }
+    }
+
+    private var tributePanel: some View {
+        VStack(spacing: 8) {
+            Text("进贡")
+                .font(.system(size: 22, weight: .black, design: .rounded))
+                .foregroundStyle(Theme.goldGradient)
+            Text(vm.tributeNote)
+                .font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(Theme.cream)
+                .multilineTextAlignment(.center)
+                .lineLimit(5)
+        }
+        .padding(.horizontal, 26)
+        .padding(.vertical, 18)
+        .frame(maxWidth: 520)
+        .background(Theme.navy.opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18)
+            .strokeBorder(Theme.goldBorder, lineWidth: 1.6))
+        .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
+        .allowsHitTesting(false)
+    }
+
+    private func settlementOverlay(w: CGFloat, h: CGFloat) -> some View {
+        let buttonTitle: String
+        if vm.mode == .quick {
+            buttonTitle = "回到首页"
+        } else if vm.matchOver {
+            buttonTitle = "重新开赛"
+        } else {
+            buttonTitle = "下一局"
+        }
+        return ZStack {
+            Color.black.opacity(0.5).ignoresSafeArea()
+            VStack(spacing: 14) {
+                Text(vm.settlementTitle.isEmpty ? "本局结束" : vm.settlementTitle)
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundStyle(Theme.goldGradient)
+                    .shadow(color: Theme.gold.opacity(0.4), radius: 10)
+                if !vm.settlementText.isEmpty {
+                    ScrollView(showsIndicators: false) {
+                        Text(vm.settlementText)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Theme.cream)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(5)
+                    }
+                    .frame(maxHeight: h * 0.42)
+                }
+                Button {
+                    SoundManager.shared.click()
+                    SoundManager.shared.haptic()
+                    vm.nextRound()
+                } label: {
+                    Text(buttonTitle)
+                        .font(.system(size: 20, weight: .black, design: .rounded))
+                        .padding(.horizontal, 52)
+                        .padding(.vertical, 14)
+                }
+                .buttonStyle(NavyGoldButtonStyle(prominent: true))
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 28)
+            .frame(maxWidth: min(560, w - 48))
+            .background(
+                LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
+                               startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 22))
+            .overlay(RoundedRectangle(cornerRadius: 22)
+                .strokeBorder(Theme.goldBorder, lineWidth: 1.8))
+            .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
+            .position(x: w / 2, y: h / 2)
+        }
+    }
+}

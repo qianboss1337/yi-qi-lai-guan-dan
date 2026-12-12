@@ -1,0 +1,327 @@
+import SwiftUI
+import QuartzCore
+
+/// 根视图：旋转提示（首次竖屏显示，见过横屏即永久退休）→ 首页/牌桌，
+/// 规则与设置以覆盖层弹出；左上角可选帧率显示。
+struct ContentView: View {
+    @ObservedObject var vm: GameViewModel
+    @ObservedObject var settings: AppSettings
+
+    @State private var seenLandscape = false
+    @State private var showRules = false
+    @State private var showSettings = false
+    @StateObject private var fpsMeter = FPSMeter()
+
+    init(vm: GameViewModel) {
+        _vm = ObservedObject(wrappedValue: vm)
+        _settings = ObservedObject(wrappedValue: vm.settings)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let landscape = geo.size.width > geo.size.height
+            ZStack {
+                if vm.screen == .home {
+                    HomeView(vm: vm,
+                             onRules: { showRules = true },
+                             onSettings: { showSettings = true })
+                } else {
+                    TableView(vm: vm, settings: settings,
+                              onRules: { showRules = true },
+                              onSettings: { showSettings = true })
+                }
+
+                if settings.fps {
+                    VStack {
+                        HStack {
+                            Text("\(fpsMeter.fps) FPS")
+                                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                                .foregroundStyle(Theme.goldLight)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.45), in: Capsule())
+                                .padding(.leading, 10)
+                                .padding(.top, 6)
+                            Spacer()
+                        }
+                        Spacer()
+                    }
+                    .allowsHitTesting(false)
+                }
+
+                if showRules {
+                    RulesView(onClose: { showRules = false })
+                        .transition(.opacity)
+                        .zIndex(10)
+                }
+                if showSettings {
+                    SettingsView(settings: settings,
+                                 onClose: { showSettings = false })
+                        .zIndex(11)
+                }
+
+                if !landscape && !seenLandscape {
+                    RotateHintView()
+                        .transition(.opacity)
+                        .zIndex(20)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .onAppear {
+                if landscape { seenLandscape = true }
+                fpsMeter.setEnabled(settings.fps)
+            }
+            .onChange(of: landscape) { _, isLandscape in
+                if isLandscape {
+                    withAnimation(.easeInOut(duration: 0.3)) {
+                        seenLandscape = true
+                    }
+                }
+            }
+            .onChange(of: settings.fps) { _, enabled in
+                fpsMeter.setEnabled(enabled)
+            }
+        }
+        .ignoresSafeArea()
+        .statusBarHidden(true)
+    }
+}
+
+/// 首次竖屏旋转提示页：转到横屏后消失，之后再转回竖屏不再显示。
+private struct RotateHintView: View {
+    @State private var tilted = false
+
+    var body: some View {
+        ZStack {
+            Theme.tableGradient.ignoresSafeArea()
+            VStack(spacing: 26) {
+                Image(systemName: "iphone.gen3")
+                    .font(.system(size: 84, weight: .light))
+                    .foregroundStyle(Theme.goldGradient)
+                    .rotationEffect(.degrees(tilted ? 90 : 0))
+                    .shadow(color: Theme.gold.opacity(0.45), radius: 14)
+                VStack(spacing: 8) {
+                    Text("请旋转手机横屏游玩")
+                        .font(.system(size: 26, weight: .black, design: .rounded))
+                        .foregroundStyle(Theme.goldGradient)
+                    Text("一起来掼蛋 · 横屏牌桌更宽敞")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.cream.opacity(0.8))
+                }
+            }
+            .padding(36)
+            .background(Theme.navy.opacity(0.85), in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24)
+                .strokeBorder(Theme.goldBorder, lineWidth: 1.6))
+            .padding(.horizontal, 36)
+        }
+        .onAppear {
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+                tilted = true
+            }
+        }
+    }
+}
+
+/// 帧率计：CADisplayLink 统计，约每 0.5 秒刷新一次。
+final class FPSMeter: NSObject, ObservableObject {
+    @Published var fps: Int = 0
+    private var link: CADisplayLink?
+    private var frames = 0
+    private var lastTime: CFTimeInterval = 0
+
+    func setEnabled(_ enabled: Bool) {
+        if enabled {
+            guard link == nil else { return }
+            frames = 0
+            lastTime = 0
+            let displayLink = CADisplayLink(target: self,
+                                            selector: #selector(tick(_:)))
+            displayLink.add(to: .main, forMode: .common)
+            link = displayLink
+        } else {
+            link?.invalidate()
+            link = nil
+            fps = 0
+        }
+    }
+
+    @objc private func tick(_ displayLink: CADisplayLink) {
+        if lastTime == 0 {
+            lastTime = displayLink.timestamp
+            return
+        }
+        frames += 1
+        let elapsed = displayLink.timestamp - lastTime
+        if elapsed >= 0.5 {
+            fps = Int((Double(frames) / elapsed).rounded())
+            frames = 0
+            lastTime = displayLink.timestamp
+        }
+    }
+
+    deinit {
+        link?.invalidate()
+    }
+}
+
+// MARK: - 规则页
+
+/// 完整掼蛋规则说明：深蓝金边可滚动面板。
+struct RulesView: View {
+    var onClose: () -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color.black.opacity(0.55)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { close() }
+
+                VStack(spacing: 0) {
+                    header
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 18) {
+                            section("基本玩法", icon: "person.2.fill", lines: [
+                                "四人两副牌（108 张），对家为一队，每人 27 张。",
+                                "轮流出牌，顺时针进行；先出完者为头游，其后依次二游、三游、末游。",
+                                "快速一局只打一副牌立即结算；完整对局从打 2 开始升级，一路打到过 A 分胜负。"
+                            ])
+                            section("牌型", icon: "rectangle.stack.fill", lines: [
+                                "单张 / 对子 / 三张 / 三带二（三带二要整手出）。",
+                                "顺子：5 张连续，A 可作最大，也可作最小（如 A 2 3 4 5）。",
+                                "连对：3 对连续；钢板：2 组连续三张。",
+                                "普通牌型只能管同类型、同张数的牌，比大小看主牌点数；炸弹可以管一切普通牌型。"
+                            ])
+                            section("大小顺序", icon: "arrow.up.arrow.down", lines: [
+                                "单张大小：大王 > 小王 > 级牌 > A > K > Q > J > 10 > … > 3 > 2（级牌除外时）。",
+                                "炸弹大小：4 张炸弹 < 5 张 < 同花顺 < 6 张 < 7 张 < 8 张 < 天王炸（4 张王）。",
+                                "同张数炸弹之间比点数；同花顺按主牌点数比大小。"
+                            ])
+                            section("逢人配", icon: "sparkles", lines: [
+                                "红桃级牌是「逢人配」，是百搭牌，可以代替除大小王外的任意一张牌，凑对子、顺子、炸弹都可以。",
+                                "逢人配单独打出时按级牌本身计算。"
+                            ])
+                            section("进贡与抗贡", icon: "gift.fill", lines: [
+                                "上一局末游向头游进贡一张最大的牌（逢人配除外）；双下时两名输家分别向两名赢家进贡。",
+                                "头游回一张不大于 10 的小牌给进贡者（还贡）。",
+                                "进贡方手中有两张大王可以抗贡，免除进贡；无人进贡时由头游先出。",
+                                "进贡的人先出牌。"
+                            ])
+                            section("升级与打 A", icon: "chart.line.uptrend.xyaxis", lines: [
+                                "双下（包揽头游、二游）：升 3 级；头游 + 三游：升 2 级；头游 + 末游：升 1 级。",
+                                "从打 2 开始逐级上升，打到 A 时必须拿到头游且对家不是末游才能过 A 获胜，否则继续打 A。",
+                                "三把不过 A 则退回打 2 重新开始（以游戏内结算提示为准）。"
+                            ])
+                            section("接风", icon: "wind", lines: [
+                                "头游出完最后一手牌无人管得起时，由其对家接风领出下一轮。",
+                                "若对家也已出完，则由下家领出。"
+                            ])
+                            section("操作小贴士", icon: "hand.tap.fill", lines: [
+                                "滑动手牌可连续选牌，点按切换，点空白处取消选择。",
+                                "花色按钮一键选取该花色的同花顺；「理牌」按牌型分组显示。",
+                                "出牌按钮排可拖动并记住位置，大小在设置里调整；每回合 15 秒，超时自动处理。",
+                                "托管后由 AI 代打，点「恢复」随时接管。"
+                            ])
+                        }
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 16)
+                    }
+                    Button {
+                        close()
+                    } label: {
+                        Text("知道了")
+                            .font(.system(size: 17, weight: .black, design: .rounded))
+                            .padding(.horizontal, 54)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(NavyGoldButtonStyle(prominent: true))
+                    .padding(.bottom, 16)
+                    .padding(.top, 8)
+                }
+                .frame(maxWidth: min(720, geo.size.width - 40))
+                .frame(maxHeight: geo.size.height - 36)
+                .background(
+                    LinearGradient(colors: [Theme.navyLight, Theme.navyDeep],
+                                   startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 22))
+                .overlay(RoundedRectangle(cornerRadius: 22)
+                    .strokeBorder(Theme.goldBorder, lineWidth: 1.8))
+                .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            ornament(flipped: true)
+            Text("◆")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.gold)
+            Text("掼蛋规则")
+                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .foregroundStyle(Theme.goldGradient)
+                .shadow(color: Theme.gold.opacity(0.45), radius: 8)
+            Text("◆")
+                .font(.system(size: 10))
+                .foregroundStyle(Theme.gold)
+            ornament(flipped: false)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 16)
+        .padding(.bottom, 6)
+    }
+
+    private func ornament(flipped: Bool) -> some View {
+        LinearGradient(
+            colors: flipped ? [Theme.gold.opacity(0), Theme.gold.opacity(0.8)]
+                            : [Theme.gold.opacity(0.8), Theme.gold.opacity(0)],
+            startPoint: .leading, endPoint: .trailing)
+            .frame(height: 1.5)
+            .frame(maxWidth: .infinity)
+    }
+
+    private func section(_ title: String, icon: String, lines: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Theme.goldLight)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.gold.opacity(0.16), in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.gold.opacity(0.5), lineWidth: 1))
+                Text(title)
+                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .foregroundStyle(Theme.goldLight)
+                LinearGradient(colors: [Theme.gold.opacity(0.7), Theme.gold.opacity(0)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 1.2)
+            }
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .top, spacing: 8) {
+                    Text("◆")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Theme.gold)
+                        .padding(.top, 5)
+                    Text(line)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Theme.cream.opacity(0.92))
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func close() {
+        SoundManager.shared.click()
+        SoundManager.shared.haptic()
+        withAnimation(.easeInOut(duration: 0.22)) {
+            onClose()
+        }
+    }
+}

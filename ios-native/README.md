@@ -1,0 +1,59 @@
+# 一起来掼蛋 · 全原生 iOS 版（v2.0.0）
+
+「一起来掼蛋」的全原生 SwiftUI 版：游戏逻辑与界面全部用 Swift 重写，不再内嵌网页。
+
+## 与旧壳版的区别
+
+| | 旧壳版 `ios/` | 原生版 `ios-native/`（本目录） |
+|---|---|---|
+| 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
+| 版本 | v1.3.3 | v2.0.0 |
+| Bundle ID | `com.qianboss1337.yiqilaiguandan` | `com.qianboss1337.yiqilaiguandan.native` |
+| 桌面名称 | 一起来掼蛋 | 一起来掼蛋·原生 |
+| 液态玻璃 | 设置页原生玻璃面板，其余为网页效果 | 系统原生 Liquid Glass（iOS 26 SDK 编译） |
+
+两个版本 Bundle ID 不同，可以在同一台设备上并存安装，方便侧载对比测试，互不覆盖。
+
+## 构建方式
+
+工程由 XcodeGen 生成，未签名打包，流程与旧壳版一致：
+
+1. GitHub Actions：推送 `ios-native/**` 或手动触发 `Build Native IPA` 工作流
+   （`.github/workflows/build-native-ipa.yml`），在 macos-26 + Xcode 26 上
+   `brew install xcodegen` → `xcodegen generate` → `xcodebuild` 未签名构建 →
+   打包 `Payload/YiQiLaiGuanDanNative.app` 为 `YiQiLaiGuanDanNative.ipa`，
+   工件名 `YiQiLaiGuanDan-Native-ipa`。打包步骤会校验 Payload 结构、
+   `CFBundleExecutable`、`CFBundleShortVersionString`、可执行权限，
+   以及三个资源文件确实进了 app bundle。
+2. 本地（需 Mac）：在本目录执行 `xcodegen generate` 后用 Xcode 打开
+   `YiQiLaiGuanDanNative.xcodeproj`。最低系统 iOS 17.0，iPhone / iPad 通用。
+
+生成的 `.xcodeproj`、`build/`、`Payload/`、`.ipa` 都是构建产物，不进仓库。
+
+## 资源说明
+
+仓库推送只走 UTF-8 文本，因此二进制资源一律以 base64 文本形式存放、运行时解码：
+
+- `YiQiLaiGuanDanNative/Resources/JokerBig.b64`：大王彩色小丑图（jpeg 的 base64，
+  单行纯文本），从网页版 `index.html` 内嵌图提取，解码后 320×448。
+- `YiQiLaiGuanDanNative/Resources/JokerSmall.b64`：小王黑白小丑图，同上。
+- `YiQiLaiGuanDanNative/Resources/VoiceData.json`：四组人物语音（每组 106 键，
+  结构 `[[String: [base64 mp3, 时长ms]]]`），从网页版 `VOICE_DATA` 原样提取。
+- `AppIcon-1024.png.b64`：深蓝金边小丑牌图标（沿用旧壳版），构建时由
+  `project.yml` 的 preBuildScript 用 `base64 -D` 解码生成
+  `Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`。
+  注意：仓库里不依赖该 png 文件存在（本地若有同名 png 只是占位，推送时排除），
+  每次构建都会重新解码生成。
+
+`project.yml` 里主源码目录排除了 `Resources/**`，三个资源文件逐个显式声明
+`buildPhase: resources`，确保拷贝进 app bundle 根目录
+（`Bundle.main.url(forResource:withExtension:)` 可直接取到）。
+
+重新提取资源：`python3 tools/extract_resources.py`（默认读仓库根 `index.html`，
+大小王用色彩饱和度与 HTML 上下文 `bigj` 标记交叉验证，语音逐条校验 base64）。
+
+## 其他
+
+- 方向：竖屏与横屏都允许，旋转提示由 App 内处理；状态栏隐藏。
+- SwiftUI 生命周期，无 storyboard（`UILaunchStoryboardName` 为空字符串，
+  沿用旧壳版已验证写法）。

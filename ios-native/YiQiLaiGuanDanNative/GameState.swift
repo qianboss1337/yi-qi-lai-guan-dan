@@ -1,0 +1,1210 @@
+// GameState.swift
+// 「一起来掼蛋」全原生 iOS 版 —— 游戏状态机（ObservableObject）
+//
+// 流程规则来源：网页版 index.html 的 startRound / doTribute / doPlay /
+// doPass / advance / checkRoundEnd / settle / aiDecide / 倒计时 /
+// 一键理 computeGroups / 花色同花顺 findSuitFlushes。要点：
+//  · 4 人每人 27 张，出牌顺时针 = 座位 +1 (mod 4)，对家 = +2 (mod 4)；
+//  · 首局红桃 3 先出（两张红桃 3 取座位号小者，与网页版一致）；
+//  · 进贡：双下时末游→头游、三游→二游，否则末游→头游；进贡者手里
+//    ≥2 张大王则抗贡免贡；进贡给最大牌（逢人配除外），还贡给 ≤10 的
+//    最小牌（非王非逢人配）；进贡者先出（多个取最后一个），全抗贡
+//    则头游先出；
+//  · 接风：赢家已走完、其队友成为新一轮领出者时报「接风」；
+//  · 升级：队友第 2 名升 3 级、第 3 名升 2 级、第 4 名升 1 级；
+//    打 A（LEVELS 最高）时队友非末游整场获胜，队友末游不升级（保级）；
+//  · 一队两人先走完（双下）立即结算，剩余名次按座位顺序补齐
+//    （与网页版 checkRoundEnd 一致）；
+//  · 每回合 15 秒倒计时，AI 思考 1.5–3 秒；玩家超时自动不出，
+//    领出超时自动出最小一手；
+//  · 快速一局只打一局，结算后回首页。
+//
+// AI 名字池与语音性别对应（网页版 NAME_POOLS / VOICE_DATA 核实）：
+// 座位 1 深沉男声 → 成熟男性昵称；座位 2（对家）温和男声 →
+// 温润书卷气男性名；座位 3 轻快女声 → 女性名。三池不重叠，
+// 快速一局每局重抽，完整对局整场不变。
+//
+// 声音统一走 SoundManager.shared（另一子任务实现），本文件只按
+// 约定签名调用；语音键与网页版 VOICE_PHRASES 一致：单张 s+点数、
+// 对子 p+点数、三张 t+点数（点数文本 2...10/J/Q/K/A，王为 sXW/sDW），
+// 三带二 sandaier、顺子 shunzi、连对 liandui、钢板 gangban、
+// 炸弹 zha+张数、同花顺 tonghuashun、天王炸 tianwangzha、
+// 不出 buchu/guo、要不起 yaobuqi、接风 jiefeng、进贡 trib1、
+// 还贡 trib2、抗贡 kang 等。语音排队不打断由 SoundManager 负责。
+
+import SwiftUI
+import Foundation
+
+enum GameMode { case quick, full }
+enum Screen { case home, game }
+enum Phase { case idle, dealing, tribute, playing, settlement }
+
+struct PlayRecord: Identifiable {
+    let id: Int
+    let seat: Int
+    let cards: [Card]
+    let combo: Combo?   // nil 表示不出
+}
+
+// MARK: - 设置
+
+final class AppSettings: ObservableObject {
+    @Published var bgm: Bool { didSet { save(); SoundManager.shared.setBGM(bgm) } }
+    @Published var sfx: Bool { didSet { save() } }
+    @Published var vib: Bool { didSet { save() } }
+    @Published var fps: Bool { didSet { save() } }
+    @Published var scale: Double {  // 70...130
+        didSet {
+            if scale < 70 { scale = 70 }
+            if scale > 130 { scale = 130 }
+            save()
+        }
+    }
+
+    private enum Key {
+        static let bgm = "settings.bgm"
+        static let sfx = "settings.sfx"
+        static let vib = "settings.vib"
+        static let fps = "settings.fps"
+        static let scale = "settings.scale"
+    }
+
+    init() {
+        let d = UserDefaults.standard
+        // 默认值与网页版一致：音乐/音效/震动开，帧率显示关，大小 100%
+        bgm = (d.object(forKey: Key.bgm) as? Bool) ?? true
+        sfx = (d.object(forKey: Key.sfx) as? Bool) ?? true
+        vib = (d.object(forKey: Key.vib) as? Bool) ?? true
+        fps = (d.object(forKey: Key.fps) as? Bool) ?? false
+        let s = (d.object(forKey: Key.scale) as? Double) ?? 100
+        scale = min(130, max(70, s))
+    }
+
+    private func save() {
+        let d = UserDefaults.standard
+        d.set(bgm, forKey: Key.bgm)
+        d.set(sfx, forKey: Key.sfx)
+        d.set(vib, forKey: Key.vib)
+        d.set(fps, forKey: Key.fps)
+        d.set(scale, forKey: Key.scale)
+    }
+}
+
+// MARK: - 游戏状态
+
+final class GameViewModel: ObservableObject {
+    @Published var screen: Screen = .home
+    @Published var mode: GameMode = .full
+    @Published var phase: Phase = .idle
+    @Published var hands: [[Card]] = [[], [], [], []]   // 4 家，hands[0] 玩家
+    @Published var selected: Set<Int> = []              // 选中 card id
+    @Published var currentSeat: Int = 0
+    @Published var lastPlay: PlayRecord?                // 当前桌面最大一手（领出者/赢家）
+    @Published var tablePlays: [Int: PlayRecord] = [:]  // 每座位最近一手（含不出），新一轮清空
+    @Published var message: String = ""
+    @Published var names: [String] = ["你", "大壮", "阿哲", "小花"]
+    @Published var teamLevelIdx: [Int] = [0, 0]         // [我方, 对方] LEVELS 下标
+    @Published var roundLevel: Int = 2
+    @Published var finished: [Int] = []                 // 已走完座位顺序
+    @Published var countdown: Int = 15                  // 当前回合剩余秒，15 起
+    @Published var trustee: Bool = false                // 托管
+    @Published var tributeNote: String = ""
+    @Published var settlementTitle: String = ""
+    @Published var settlementText: String = ""
+    @Published var matchOver: Bool = false
+    @Published var bombFx: String = ""                  // 炸弹/同花顺等特效文字，空=无
+    @Published var bubble: [Int: String] = [:]          // 每座位气泡台词文字
+    @Published var grouped: Bool = false                // 理牌分组模式开关
+
+    let settings: AppSettings
+
+    // LEVELS = [2..14]，下标 12 即打 A
+    private let levels = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+
+    // AI 名字池（按座位语音性别，见文件头注释）
+    private let namePools: [Int: [String]] = [
+        1: ["大壮", "铁牛", "老根", "大山", "石头", "虎子", "刚子", "大强", "雷子", "山哥", "老黑", "铁山", "洪亮", "大海"],
+        2: ["阿哲", "子轩", "明轩", "浩宇", "文博", "俊熙", "晨阳", "嘉言", "书航", "润泽", "天宇", "子睿", "景明", "怀远"],
+        3: ["小花", "小雪", "朵朵", "小月", "晴晴", "小雨", "甜甜", "小琳", "梦琪", "晓彤", "欣怡", "婉儿", "小桃", "灵儿"]
+    ]
+
+    // 内部状态
+    private var lastFinish: [Int]? = nil        // 上一局名次（进贡依据）
+    private var bombCount: Int = 0              // 本局炸弹类个数（倍数）
+    private var passes: Int = 0                 // 本轮连续不出数
+    private var jiefengSeat: Int = -1           // 待接风领出的座位
+    private var recordSeq: Int = 0
+    private var gameToken: Int = 0              // 使旧的延时回调失效
+    private var turnSeq: Int = 0                // 使旧回合的 AI/倒计时失效
+    private var countdownTimer: Timer? = nil
+    private var aiWork: DispatchWorkItem? = nil
+    private var dealWork: DispatchWorkItem? = nil
+    private var hintIdx: Int = 0
+    private var sfCycleSuit: Int = -1
+    private var sfCycleIdx: Int = 0
+    private var sfCycleSig: String = ""
+    private var lastPassKey: [Int: String] = [:]
+    private var urgeUsedTurn: Int = -1
+    private var tributeEvents: [(seat: Int, key: String, text: String)] = []
+    private var pendingLeader: Int = 0
+    private var pendingNote: String = ""
+
+    init() {
+        settings = AppSettings()
+        SoundManager.shared.settings = settings
+        SoundManager.shared.setBGM(settings.bgm)
+    }
+
+    deinit {
+        countdownTimer?.invalidate()
+        aiWork?.cancel()
+        dealWork?.cancel()
+    }
+
+    // MARK: 派生状态
+
+    var isPlayerTurn: Bool {
+        return screen == .game && phase == .playing && currentSeat == 0
+    }
+
+    var canPlaySelected: Bool {
+        guard isPlayerTurn, !selected.isEmpty else { return false }
+        let cs = selectedCards()
+        guard let info = Rules.analyze(cs, level: roundLevel) else { return false }
+        if let last = lastPlay, last.seat != 0, let lastCombo = last.combo {
+            return Rules.canBeat(info, lastCombo)
+        }
+        return true
+    }
+
+    var levelText: String {
+        return "打 \(rankText(roundLevel))"
+    }
+
+    private func rankText(_ r: Int) -> String {
+        switch r {
+        case 11: return "J"
+        case 12: return "Q"
+        case 13: return "K"
+        case 14: return "A"
+        default: return "\(r)"
+        }
+    }
+
+    private func cardName(_ c: Card) -> String {
+        if c.joker == 2 { return "大王" }
+        if c.joker == 1 { return "小王" }
+        return c.suitText + c.rankText
+    }
+
+    // MARK: 开局 / 回合流转
+
+    func startGame(mode: GameMode) {
+        self.mode = mode
+        teamLevelIdx = [0, 0]
+        roundLevel = levels[0]
+        lastFinish = nil
+        matchOver = false
+        trustee = false
+        randomizeAINames()
+        screen = .game
+        SoundManager.shared.setBGM(settings.bgm)
+        startRound(first: true)
+    }
+
+    /// 重开本局：重新发牌，级别不变，名字不变；不进贡，红桃 3 先出。
+    func restartRound() {
+        trustee = false
+        matchOver = false
+        screen = .game
+        startRound(first: true)
+    }
+
+    /// 结算后：快速一局回首页；整场结束则重置级别、重抽名字从打 2
+    /// 重新开赛；否则下一局（带进贡）。
+    func nextRound() {
+        if mode == .quick {
+            goHome()
+            return
+        }
+        if matchOver {
+            teamLevelIdx = [0, 0]
+            roundLevel = levels[0]
+            lastFinish = nil
+            matchOver = false
+            trustee = false
+            randomizeAINames()
+            screen = .game
+            startRound(first: true)
+            return
+        }
+        screen = .game
+        startRound(first: false)
+    }
+
+    func goHome() {
+        gameToken += 1
+        turnSeq += 1
+        stopCountdown()
+        aiWork?.cancel(); aiWork = nil
+        dealWork?.cancel(); dealWork = nil
+        trustee = false
+        phase = .idle
+        screen = .home
+        selected = []
+        bombFx = ""
+        bubble = [:]
+        if mode == .quick && !settlementText.isEmpty {
+            message = settlementText
+        }
+    }
+
+    private func randomizeAINames() {
+        var newNames = names
+        newNames[0] = "你"
+        for seat in 1...3 {
+            let pool = namePools[seat] ?? []
+            if pool.isEmpty { continue }
+            // 避免与上一局同座位重名（网页版同款处理）
+            var choices = pool.filter { $0 != names[seat] }
+            if choices.isEmpty { choices = pool }
+            newNames[seat] = choices[Int.random(in: 0..<choices.count)]
+        }
+        names = newNames
+    }
+
+    private func startRound(first: Bool) {
+        gameToken += 1
+        turnSeq += 1
+        stopCountdown()
+        aiWork?.cancel(); aiWork = nil
+        dealWork?.cancel(); dealWork = nil
+
+        var deck = Rules.makeDeck()
+        deck.shuffle()
+        var newHands: [[Card]] = [[], [], [], []]
+        for (i, c) in deck.enumerated() {
+            newHands[i % 4].append(c)
+        }
+        hands = newHands.map { Rules.sortedHand($0, level: roundLevel) }
+        finished = []
+        tablePlays = [:]
+        lastPlay = nil
+        selected = []
+        passes = 0
+        jiefengSeat = -1
+        bombCount = 0
+        hintIdx = 0
+        sfCycleSuit = -1; sfCycleIdx = 0; sfCycleSig = ""
+        lastPassKey = [:]
+        grouped = false
+        bombFx = ""
+        bubble = [:]
+        tributeNote = ""
+        tributeEvents = []
+        countdown = 15
+
+        let leader: Int
+        let note: String
+        if first || lastFinish == nil {
+            leader = findHearts3()
+            note = "红桃 3 先出"
+        } else {
+            let res = doTribute()
+            leader = res.leader
+            note = res.note
+            tributeNote = res.note
+        }
+        pendingLeader = leader
+        pendingNote = note
+        currentSeat = leader
+        phase = .dealing
+        message = "发牌中…"
+
+        // 发牌约 1.2 秒，期间有发牌音效；UI 点按可调 skipDeal() 跳过
+        let token = gameToken
+        for i in 0..<4 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.3) { [weak self] in
+                guard let self = self, self.gameToken == token, self.phase == .dealing else { return }
+                SoundManager.shared.dealTick()
+            }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.gameToken == token else { return }
+            self.finishDeal()
+        }
+        dealWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+    }
+
+    /// 跳过发牌动画（UI 点按发牌层时调用）。
+    func skipDeal() {
+        guard phase == .dealing else { return }
+        dealWork?.cancel()
+        dealWork = nil
+        finishDeal()
+    }
+
+    private func finishDeal() {
+        guard phase == .dealing else { return }
+        let leader = pendingLeader
+        let note = pendingNote
+        message = (note.isEmpty ? "" : note + " · ")
+            + "\(names[leader]) 先出牌。本局打 \(rankText(roundLevel))，红桃 \(rankText(roundLevel)) 是逢人配。"
+
+        if !tributeEvents.isEmpty {
+            // 进贡提示阶段：播进贡/还贡/抗贡台词，约 1.6 秒后开打
+            phase = .tribute
+            let events = tributeEvents
+            tributeEvents = []
+            for ev in events {
+                speak(seat: ev.seat, key: ev.key, text: ev.text)
+            }
+            let token = gameToken
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self, self.gameToken == token, self.phase == .tribute else { return }
+                self.beginPlaying(leader: leader)
+            }
+            dealWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+        } else {
+            beginPlaying(leader: leader)
+        }
+    }
+
+    private func beginPlaying(leader: Int) {
+        phase = .playing
+        // 开局问候：领出者多半说一句，另一家约半数概率跟一句
+        let greets: [(String, String)] = [("greet1", "来吧"), ("greet2", "这把我赢定了"),
+                                          ("greet3", "手下留情"), ("greet4", "我牌不错哦")]
+        if Double.random(in: 0..<1) < 0.85 {
+            let g = greets[Int.random(in: 0..<greets.count)]
+            speak(seat: leader, key: g.0, text: g.1)
+        }
+        if Double.random(in: 0..<1) < 0.5 {
+            let others = [0, 1, 2, 3].filter { $0 != leader }
+            let seat = others[Int.random(in: 0..<others.count)]
+            let g = greets[Int.random(in: 0..<greets.count)]
+            speak(seat: seat, key: g.0, text: g.1)
+        }
+        beginTurn(leader)
+    }
+
+    private func findHearts3() -> Int {
+        for seat in 0..<4 {
+            if hands[seat].contains(where: { $0.suit == 1 && $0.rank == 3 }) {
+                return seat
+            }
+        }
+        return 0
+    }
+
+    /// 进贡/还贡/抗贡，返回先出座位与说明文字（逻辑照抄网页版）。
+    private func doTribute() -> (leader: Int, note: String) {
+        guard let f = lastFinish, f.count == 4 else {
+            return (findHearts3(), "红桃 3 先出")
+        }
+        let pairs: [(giver: Int, recv: Int)]
+        if f[1] % 2 == f[0] % 2 {
+            pairs = [(f[3], f[0]), (f[2], f[1])]   // 双下
+        } else {
+            pairs = [(f[3], f[0])]
+        }
+        var notes: [String] = []
+        var events: [(seat: Int, key: String, text: String)] = []
+        var leaders: [Int] = []
+
+        for pr in pairs {
+            let giver = pr.giver
+            let recv = pr.recv
+            let gh = hands[giver]
+            // 抗贡：进贡者手里 ≥2 张大王免贡
+            let bigJ = gh.filter { $0.joker == 2 }.count
+            if bigJ >= 2 {
+                notes.append("\(names[giver]) 抗贡")
+                events.append((seat: giver, key: "kang", text: "抗贡了"))
+                continue
+            }
+            // 进贡给最大牌（逢人配除外）
+            var gift: Card? = nil
+            for c in gh where !c.isWild(level: roundLevel) {
+                if gift == nil || Rules.strength(c, level: roundLevel) > Rules.strength(gift!, level: roundLevel) {
+                    gift = c
+                }
+            }
+            guard let giftCard = gift else { continue }
+            removeCards(seat: giver, cards: [giftCard])
+            // 还贡给 ≤10 的最小牌（非王非逢人配）；在收到进贡牌之前选，
+            // 与网页版一致（不会把刚收到的牌又还回去）
+            var back: Card? = nil
+            for c in hands[recv] where c.joker == 0 && !c.isWild(level: roundLevel) && c.rank <= 10 {
+                if back == nil || Rules.strength(c, level: roundLevel) < Rules.strength(back!, level: roundLevel) {
+                    back = c
+                }
+            }
+            hands[recv].append(giftCard)
+            events.append((seat: giver, key: "trib1", text: "进贡给你"))
+            if let backCard = back {
+                removeCards(seat: recv, cards: [backCard])
+                hands[giver].append(backCard)
+                events.append((seat: recv, key: "trib2", text: "还贡给你"))
+            }
+            hands[giver] = Rules.sortedHand(hands[giver], level: roundLevel)
+            hands[recv] = Rules.sortedHand(hands[recv], level: roundLevel)
+            notes.append("\(names[giver]) 进贡 \(cardName(giftCard)) 给 \(names[recv])")
+            leaders.append(giver)
+        }
+        tributeEvents = events
+        // 进贡者先出（多个取最后一个）；全抗贡则头游先出
+        let leader = leaders.last ?? f[0]
+        return (leader, notes.joined(separator: "；") + "。")
+    }
+
+    // MARK: 回合推进
+
+    private func aliveSeats() -> [Int] {
+        return [0, 1, 2, 3].filter { !finished.contains($0) }
+    }
+
+    private func nextAlive(_ seat: Int) -> Int {
+        var n = seat
+        repeat { n = (n + 1) % 4 } while finished.contains(n)
+        return n
+    }
+
+    private func beginTurn(_ seat: Int) {
+        currentSeat = seat
+        turnSeq += 1
+        countdown = 15
+        armCountdown()
+        if seat != 0 || trustee {
+            scheduleAI(seat: seat)
+        }
+    }
+
+    private func armCountdown() {
+        stopCountdown()
+        let token = gameToken
+        let turn = turnSeq
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            guard let self = self, self.gameToken == token, self.turnSeq == turn,
+                  self.phase == .playing else { return }
+            self.countdown -= 1
+            if self.countdown == 5 {
+                self.maybeUrge()
+            }
+            if self.countdown <= 0 {
+                self.stopCountdown()
+                self.onCountdownTimeout()
+            }
+        }
+    }
+
+    private func stopCountdown() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+    }
+
+    private func maybeUrge() {
+        if urgeUsedTurn == turnSeq { return }
+        urgeUsedTurn = turnSeq
+        if Double.random(in: 0..<1) >= 0.45 { return }
+        let others = aliveSeats().filter { $0 != currentSeat }
+        if others.isEmpty { return }
+        let seat = others[Int.random(in: 0..<others.count)]
+        let urges: [(String, String)] = [("urge1", "快点呀"), ("urge2", "想好了没"), ("urge3", "别磨蹭了")]
+        let u = urges[Int.random(in: 0..<urges.count)]
+        speak(seat: seat, key: u.0, text: u.1)
+    }
+
+    private func onCountdownTimeout() {
+        guard phase == .playing, currentSeat == 0, !trustee else { return }
+        if let last = lastPlay, last.seat != 0 {
+            selected = []
+            doPass(seat: 0)
+            message = "考虑超时，自动不出"
+        } else {
+            // 领出超时：自动出最小一手
+            let hints = AI.hint(hand: hands[0], last: nil, level: roundLevel)
+            let smallest = hints.min(by: { a, b in
+                let ia = Rules.analyze(a, level: roundLevel)
+                let ib = Rules.analyze(b, level: roundLevel)
+                return (ia?.main ?? 0) < (ib?.main ?? 0)
+            })
+            if let lead = smallest {
+                selected = []
+                doPlay(seat: 0, cards: lead)
+                message = "考虑超时，系统帮你出了最小的牌"
+            }
+        }
+    }
+
+    private func scheduleAI(seat: Int) {
+        aiWork?.cancel()
+        let token = gameToken
+        let turn = turnSeq
+        // 先决策再等思考时间（本回合桌面不会变），延时 1.5–3 秒
+        let cards = aiDecide(seat: seat)
+        var delay = Double.random(in: 1.5...3.0)
+        if let cs = cards, let info = Rules.analyze(cs, level: roundLevel), info.isBombClass {
+            delay = Double.random(in: 2.3...3.0)
+        } else if cards == nil {
+            delay = Double.random(in: 1.5...2.1)
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self, self.gameToken == token, self.turnSeq == turn,
+                  self.phase == .playing, self.currentSeat == seat else { return }
+            if seat == 0 && !self.trustee { return }
+            if let cs = cards {
+                self.doPlay(seat: seat, cards: cs)
+            } else {
+                self.doPass(seat: seat)
+            }
+        }
+        aiWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func aiDecide(seat: Int) -> [Card]? {
+        let hand = hands[seat]
+        let partner = (seat + 2) % 4
+        let partnerRemaining = finished.contains(partner) ? 0 : hands[partner].count
+        if let last = lastPlay, last.seat != seat, let lastCombo = last.combo {
+            let opponents = [(seat + 1) % 4, (seat + 3) % 4].filter { !finished.contains($0) }
+            let opponentMin = opponents.map { hands[$0].count }.min() ?? 27
+            return AI.findFollow(hand: hand, last: lastCombo, level: roundLevel,
+                                 partnerWinning: last.seat == partner,
+                                 partnerRemaining: partnerRemaining,
+                                 opponentMinRemaining: opponentMin)
+        }
+        return AI.findLead(hand: hand, level: roundLevel, partnerRemaining: partnerRemaining)
+    }
+
+    // MARK: 出牌 / 不出
+
+    private func removeCards(seat: Int, cards: [Card]) {
+        let ids = Set(cards.map { $0.id })
+        hands[seat] = hands[seat].filter { !ids.contains($0.id) }
+    }
+
+    private func doPlay(seat: Int, cards: [Card]) {
+        guard phase == .playing, let info = Rules.analyze(cards, level: roundLevel) else { return }
+        stopCountdown()
+        aiWork?.cancel(); aiWork = nil
+
+        let prevLast = lastPlay
+        let wasBeat = prevLast != nil && prevLast!.seat != seat
+        let remaining = hands[seat].count - cards.count
+        let isFirstFinish = remaining == 0 && finished.isEmpty
+        let bombLike = info.isBombClass
+        if bombLike { bombCount += 1 }
+
+        SoundManager.shared.playCardsSound()
+        if bombLike {
+            SoundManager.shared.bombSound()
+            SoundManager.shared.haptic()
+        }
+        showFx(info: info, cards: cards)
+
+        // 语音 + 气泡：接风前缀 / 压牌台词 / 本手牌型 / 余牌播报
+        var bubbleText = playSpeechText(info: info, cards: cards)
+        let wasJiefeng = (jiefengSeat == seat && !wasBeat)
+        if wasJiefeng {
+            speak(seat: seat, key: "jiefeng", text: "接风")
+            bubbleText = "接风，" + bubbleText
+            jiefengSeat = -1
+        } else if wasBeat && !bombLike && Double.random(in: 0..<1) < 0.38 {
+            let presses: [(String, String)] = [("dani", "大你"), ("yashang", "压上"), ("guanshang", "管上"),
+                                               ("pressx1", "拿下"), ("pressx2", "跟上了"), ("pressx3", "压死你")]
+            let p = presses[Int.random(in: 0..<presses.count)]
+            speak(seat: seat, key: p.0, text: p.1)
+            bubbleText = p.1 + "，" + bubbleText
+        }
+        speak(seat: seat, key: voiceKey(info: info, cards: cards), text: bubbleText)
+        if remaining == 0 {
+            speak(seat: seat, key: "wochuwanle", text: "我出完了")
+            bubbleText += "，我出完了"
+            if isFirstFinish {
+                speak(seat: seat, key: "touyou", text: "头游")
+                bubbleText += "，头游！"
+            }
+        } else if remaining == 1 {
+            speak(seat: seat, key: "sheng1", text: "还剩一张")
+            bubbleText += "，还剩一张"
+        } else if remaining == 2 {
+            speak(seat: seat, key: "sheng2", text: "还剩两张")
+            bubbleText += "，还剩两张"
+        } else if remaining == 3 {
+            speak(seat: seat, key: "sheng3", text: "还剩三张")
+            bubbleText += "，还剩三张"
+        }
+        setBubble(seat: seat, text: bubbleText)
+
+        // 炸弹互动台词（排队播放，不打断本手播报）
+        if info.type == .bomb && Double.random(in: 0..<1) < 0.6 {
+            let taunts: [(String, String)] = [("btaunt1", "炸你没商量"), ("btaunt2", "吃我一炸")]
+            let t = taunts[Int.random(in: 0..<taunts.count)]
+            speak(seat: seat, key: t.0, text: t.1)
+        }
+        if info.type == .sflush && Double.random(in: 0..<1) < 0.6 {
+            speak(seat: seat, key: "sftaunt", text: "同花顺服不服")
+        }
+        if info.type == .jokerBomb {
+            speak(seat: seat, key: "twtaunt", text: "天王炸无敌了")
+        }
+        if bombLike, let prev = prevLast, prev.seat != seat,
+           !finished.contains(prev.seat), Double.random(in: 0..<1) < 0.55 {
+            let lines: [(String, String)] = [("bombed1", "哎哟"), ("bombed2", "好大的炸弹")]
+            let l = lines[Int.random(in: 0..<lines.count)]
+            speak(seat: prev.seat, key: l.0, text: l.1)
+        }
+
+        removeCards(seat: seat, cards: cards)
+        recordSeq += 1
+        let record = PlayRecord(id: recordSeq, seat: seat, cards: cards, combo: info)
+        lastPlay = record
+        tablePlays[seat] = record
+        passes = 0
+        if seat == 0 { selected = [] }
+        hintIdx = 0
+
+        if hands[seat].isEmpty && !finished.contains(seat) {
+            finished.append(seat)
+            message = "\(names[seat]) 出完牌，获得第 \(finished.count) 名！"
+            let mate = (seat + 2) % 4
+            if !finished.contains(mate) && Double.random(in: 0..<1) < 0.6 {
+                let lines: [(String, String)] = [("mate1", "干得漂亮"), ("mate2", "好配合")]
+                let l = lines[Int.random(in: 0..<lines.count)]
+                speak(seat: mate, key: l.0, text: l.1)
+            }
+        } else {
+            message = "\(names[seat]) 出了 \(info.name)（\(cards.count) 张）"
+        }
+
+        advance(fromSeat: seat)
+    }
+
+    private func doPass(seat: Int) {
+        guard phase == .playing, let last = lastPlay, last.seat != seat else { return }
+        stopCountdown()
+        aiWork?.cancel(); aiWork = nil
+        recordSeq += 1
+        tablePlays[seat] = PlayRecord(id: recordSeq, seat: seat, cards: [], combo: nil)
+        passes += 1
+        SoundManager.shared.passSound()
+
+        // 真要不起时多说「要不起」，否则轮换轻台词；同座位不连说同一句
+        var cannotBeat = false
+        if let lastCombo = last.combo {
+            cannotBeat = AI.hint(hand: hands[seat], last: lastCombo, level: roundLevel).isEmpty
+        }
+        let pool: [(String, String)] = cannotBeat
+            ? [("yaobuqi", "要不起"), ("yaobuqi", "要不起"), ("yaobuqi", "要不起"),
+               ("guo", "过"), ("guanbushang", "管不上"), ("buchu", "不出"),
+               ("passx1", "让给你"), ("passx2", "我不要")]
+            : [("buchu", "不出"), ("guo", "过"), ("guole", "过了"), ("bugen", "不跟"),
+               ("guanbushang", "管不上"), ("yaobuqi", "要不起"),
+               ("passx1", "让给你"), ("passx2", "我不要"), ("passx3", "你先走")]
+        var pick = pool[Int.random(in: 0..<pool.count)]
+        if pick.0 == lastPassKey[seat] {
+            let alt = pool.filter { $0.0 != pick.0 }
+            if !alt.isEmpty { pick = alt[Int.random(in: 0..<alt.count)] }
+        }
+        lastPassKey[seat] = pick.0
+        hintIdx = 0
+        speak(seat: seat, key: pick.0, text: pick.1)
+        setBubble(seat: seat, text: pick.1)
+        message = "\(names[seat]) 不出"
+
+        advance(fromSeat: seat)
+    }
+
+    private func advance(fromSeat: Int) {
+        if checkRoundEnd() { return }
+        guard let last = lastPlay else {
+            beginTurn(nextAlive(fromSeat))
+            return
+        }
+        let activeCount = aliveSeats().count
+        let needPasses = finished.contains(last.seat) ? activeCount : activeCount - 1
+        if passes >= needPasses {
+            // 本轮结束：赢家重新领出；赢家已走完则顺时针下一家领出，
+            // 若正好是其队友即接风
+            let leader = finished.contains(last.seat) ? nextAlive(last.seat) : last.seat
+            if finished.contains(last.seat) && leader == (last.seat + 2) % 4 {
+                jiefengSeat = leader
+            }
+            tablePlays = [:]
+            lastPlay = nil
+            passes = 0
+            message = "新的一轮，\(names[leader]) 先出"
+            beginTurn(leader)
+            return
+        }
+        var next = nextAlive(fromSeat)
+        if next == last.seat && passes > 0 {
+            next = nextAlive(next)
+        }
+        beginTurn(next)
+    }
+
+    private func checkRoundEnd() -> Bool {
+        if finished.count >= 3 {
+            if let lastSeat = aliveSeats().first {
+                finished.append(lastSeat)
+            }
+            settle()
+            return true
+        }
+        // 双下：一队两人先走完，立即结算
+        if finished.count == 2 && finished[0] % 2 == finished[1] % 2 {
+            let rest = aliveSeats()
+            finished.append(contentsOf: rest)
+            settle()
+            return true
+        }
+        return false
+    }
+
+    private func settle() {
+        stopCountdown()
+        aiWork?.cancel(); aiWork = nil
+        let f = finished
+        guard f.count == 4 else { return }
+        lastFinish = f
+        let winTeam = f[0] % 2
+        let partnerRank = (f.firstIndex(of: (f[0] + 2) % 4) ?? 3) + 1   // 2/3/4
+        var up = partnerRank == 2 ? 3 : (partnerRank == 3 ? 2 : 1)
+        var matchWin = false
+        if teamLevelIdx[winTeam] >= levels.count - 1 {
+            if partnerRank != 4 {
+                matchWin = true
+            } else {
+                up = 0   // 打 A 队友末游：保级
+            }
+        }
+        if !matchWin {
+            teamLevelIdx[winTeam] = min(levels.count - 1, teamLevelIdx[winTeam] + up)
+        }
+        roundLevel = levels[teamLevelIdx[winTeam]]
+        matchOver = matchWin
+
+        let mult = min(32, Int(pow(2.0, Double(bombCount))))
+        let rankNames = ["头游", "二游", "三游", "末游"]
+        var rankLine = ""
+        for (i, seat) in f.enumerated() {
+            rankLine += "\(rankNames[i]) \(names[seat])\(seat % 2 == 0 ? "（我方）" : "（对方）")"
+            if i < 3 { rankLine += " · " }
+        }
+
+        if matchWin {
+            settlementTitle = "🏆 \(winTeam == 0 ? "我方" : "对方") 赢下整场！"
+            settlementText = "打 A 成功，全场结束。点击下一局重新从打 2 开始。"
+        } else {
+            settlementTitle = winTeam == 0 ? "我方获胜" : "对方获胜"
+            settlementText = "\(winTeam == 0 ? "我方" : "对方")头游，队友第 \(partnerRank) 名，升 \(up) 级。下一局打 \(rankText(roundLevel))。"
+        }
+        settlementText += " 本局倍数 ×\(mult)（炸弹 \(bombCount) 个）。\n" + rankLine
+        if mode == .quick {
+            settlementText = "快速一局结果：\(winTeam == 0 ? "我方获胜" : "对方获胜") · 头游 \(names[f[0]]) · \(winTeam == 0 ? "我方" : "对方")升 \(up) 级。快速一局到此结束，点下面按钮回首页看结果。\n" + rankLine
+        }
+        message = settlementTitle
+
+        if winTeam == 0 {
+            SoundManager.shared.winSound()
+        } else {
+            SoundManager.shared.loseSound()
+        }
+        if partnerRank == 2 {
+            speak(seat: f[0], key: "winsk", text: "双扣大胜")
+            setBubble(seat: f[0], text: "双扣大胜")
+        } else {
+            let lines: [(String, String)] = [("yinglapiaoliang", "赢啦，漂亮"), ("womenyingla", "我们赢啦"), ("win2", "拿下这一局")]
+            let l = lines[Int.random(in: 0..<lines.count)]
+            speak(seat: f[0], key: l.0, text: l.1)
+            setBubble(seat: f[0], text: l.1)
+        }
+        let losers = f.filter { $0 % 2 != winTeam }
+        if let loser = losers.first, Double.random(in: 0..<1) < 0.85 {
+            if partnerRank == 2 {
+                speak(seat: loser, key: "losesk", text: "被双扣了")
+            } else if partnerRank == 4 {
+                speak(seat: loser, key: "baoji", text: "还好保住了")
+            } else {
+                let lines: [(String, String)] = [("lose1", "这把输了"), ("lose2", "下局翻盘")]
+                let l = lines[Int.random(in: 0..<lines.count)]
+                speak(seat: loser, key: l.0, text: l.1)
+            }
+        }
+
+        // 稍停留让最后一手看清，再弹结算（网页版延时 650ms）
+        let token = gameToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+            guard let self = self, self.gameToken == token else { return }
+            self.phase = .settlement
+        }
+    }
+
+    // MARK: 特效 / 气泡 / 语音文本
+
+    private func showFx(info: Combo, cards: [Card]) {
+        let word: String?
+        switch info.type {
+        case .bomb: word = playSpeechText(info: info, cards: cards).replacingOccurrences(of: "！", with: "")
+        case .sflush: word = "同花顺"
+        case .jokerBomb: word = "天王炸"
+        case .trioSeq: word = "钢板"
+        case .pairSeq: word = "连对"
+        case .straight: word = "顺子"
+        default: word = nil
+        }
+        guard let fx = word else { return }
+        bombFx = fx
+        let token = gameToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+            guard let self = self, self.gameToken == token else { return }
+            if self.bombFx == fx { self.bombFx = "" }
+        }
+    }
+
+    private func setBubble(seat: Int, text: String) {
+        bubble[seat] = text
+        let token = gameToken
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
+            guard let self = self, self.gameToken == token else { return }
+            if self.bubble[seat] == text {
+                self.bubble[seat] = nil
+            }
+        }
+    }
+
+    /// 调 SoundManager 播语音；气泡由调用方按整句设置（排队同步由
+    /// SoundManager 负责，本文件只负责发键）。
+    private func speak(seat: Int, key: String, text: String) {
+        _ = text   // 气泡整句由调用方 setBubble 设置，这里只发语音键
+        SoundManager.shared.speak(seat: seat, key: key)
+    }
+
+    /// 牌面口头叫法：A=尖 K=凯 Q=圈 J=勾，其余数字中文。
+    private func faceSpeak(_ rank: Int) -> String {
+        switch rank {
+        case 2: return "二"
+        case 3: return "三"
+        case 4: return "四"
+        case 5: return "五"
+        case 6: return "六"
+        case 7: return "七"
+        case 8: return "八"
+        case 9: return "九"
+        case 10: return "十"
+        case 11: return "勾"
+        case 12: return "圈"
+        case 13: return "凯"
+        case 14: return "尖"
+        default: return "\(rank)"
+        }
+    }
+
+    private func mainFaceSpeak(info: Combo) -> String {
+        if info.main == 100 { return "大王" }
+        if info.main == 99 { return "小王" }
+        if info.main == 90 { return faceSpeak(roundLevel) }
+        return faceSpeak(info.main)
+    }
+
+    private func playSpeechText(info: Combo, cards: [Card]) -> String {
+        switch info.type {
+        case .single: return mainFaceSpeak(info: info)
+        case .pair: return "对" + mainFaceSpeak(info: info)
+        case .trio: return "三张" + mainFaceSpeak(info: info)
+        case .full: return "三带二"
+        case .straight: return "顺子"
+        case .pairSeq: return "连对"
+        case .trioSeq: return "钢板"
+        case .bomb:
+            let cn = [4: "四", 5: "五", 6: "六", 7: "七", 8: "八", 9: "九", 10: "十"]
+            return (cn[cards.count] ?? "\(cards.count)") + "张炸弹！"
+        case .sflush: return "同花顺！"
+        case .jokerBomb: return "天王炸！"
+        }
+    }
+
+    /// 本手牌型的语音键。单/对/三按主牌点数：s/p/t + 点数文本
+    /// （2...10/J/Q/K/A），王单张 sXW/sDW，王对子无专用键、
+    /// 用 sXW/sDW（网页版「对大王」实际也只播「大王」一段）。
+    private func voiceKey(info: Combo, cards: [Card]) -> String {
+        switch info.type {
+        case .single, .pair, .trio:
+            let prefix = info.type == .single ? "s" : (info.type == .pair ? "p" : "t")
+            if info.main == 100 { return "sDW" }
+            if info.main == 99 { return "sXW" }
+            if info.main == 90 { return prefix + rankText(roundLevel) }
+            return prefix + rankText(info.main)
+        case .full: return "sandaier"
+        case .straight: return "shunzi"
+        case .pairSeq: return "liandui"
+        case .trioSeq: return "gangban"
+        case .bomb:
+            return cards.count >= 4 && cards.count <= 10 ? "zha\(cards.count)" : "zhadan"
+        case .sflush: return "tonghuashun"
+        case .jokerBomb: return "tianwangzha"
+        }
+    }
+
+    // MARK: 玩家操作
+
+    private func selectedCards() -> [Card] {
+        return hands[0].filter { selected.contains($0.id) }
+    }
+
+    func toggleSelect(_ card: Card) {
+        // 点手牌取消托管（网页版同款）
+        if trustee { setTrustee(false) }
+        guard hands[0].contains(where: { $0.id == card.id }) else { return }
+        SoundManager.shared.click()
+        if selected.contains(card.id) {
+            selected.remove(card.id)
+        } else {
+            selected.insert(card.id)
+        }
+        hintIdx = 0
+    }
+
+    func clearSelection() {
+        selected = []
+        hintIdx = 0
+    }
+
+    func selectCards(_ cards: [Card]) {
+        let handIds = Set(hands[0].map { $0.id })
+        selected = Set(cards.map { $0.id }).intersection(handIds)
+    }
+
+    func playSelected() {
+        guard isPlayerTurn else { return }
+        let cs = selectedCards()
+        if cs.isEmpty {
+            SoundManager.shared.error()
+            message = "先点选手牌，再出牌"
+            return
+        }
+        guard let info = Rules.analyze(cs, level: roundLevel) else {
+            SoundManager.shared.error()
+            message = "这不是合法牌型，换一组合试试"
+            return
+        }
+        if let last = lastPlay, last.seat != 0, let lastCombo = last.combo,
+           !Rules.canBeat(info, lastCombo) {
+            SoundManager.shared.error()
+            message = "管不住 \(names[last.seat]) 的\(lastCombo.name)，换大一点的牌或点「不出」"
+            return
+        }
+        SoundManager.shared.click()
+        doPlay(seat: 0, cards: cs)
+    }
+
+    func pass() {
+        guard isPlayerTurn else { return }
+        guard let last = lastPlay, last.seat != 0 else {
+            SoundManager.shared.error()
+            message = "这一轮由你先出，不能不出"
+            return
+        }
+        doPass(seat: 0)
+    }
+
+    /// 循环提示：每次点选下一组可出组合。
+    func hint() {
+        guard isPlayerTurn else { return }
+        SoundManager.shared.click()
+        let lastCombo: Combo?
+        if let last = lastPlay, last.seat != 0 {
+            lastCombo = last.combo
+        } else {
+            lastCombo = nil
+        }
+        let combos = AI.hint(hand: hands[0], last: lastCombo, level: roundLevel)
+        if combos.isEmpty {
+            SoundManager.shared.error()
+            message = "没有能管住的牌，建议点「不出」"
+            return
+        }
+        let pick = combos[hintIdx % combos.count]
+        hintIdx += 1
+        selectCards(pick)
+        if let info = Rules.analyze(pick, level: roundLevel) {
+            message = "提示：\(info.name)（再点一次提示换一组合）"
+        }
+    }
+
+    /// 一键理：切换分组模式并重排手牌。分组顺序照网页版
+    /// computeGroups：天王炸/炸弹在前，其次三带二/顺子/连对/钢板/
+    /// 同花顺，再三张、对子，散牌最后；关掉则恢复强度排序。
+    func sortToggle() {
+        SoundManager.shared.click()
+        guard screen == .game, phase != .dealing else { return }
+        grouped = !grouped
+        if grouped {
+            hands[0] = computeGroups(hand: hands[0]).flatMap { $0 }
+            message = "已一键理牌：炸弹和成型牌型已分组排好"
+        } else {
+            hands[0] = Rules.sortedHand(hands[0], level: roundLevel)
+            message = "已恢复按点数排序"
+        }
+    }
+
+    private func computeGroups(hand: [Card]) -> [[Card]] {
+        var rest = hand
+        var groups: [[Card]] = []
+        func pull(_ cards: [Card]) {
+            let ids = Set(cards.map { $0.id })
+            rest = rest.filter { !ids.contains($0.id) }
+            groups.append(cards)
+        }
+        let jokers = rest.filter { $0.joker != 0 }
+        if jokers.count == 4 { pull(jokers) }
+        var byRank: [Int: [Card]] = [:]
+        for c in rest where c.joker == 0 {
+            byRank[c.rank, default: []].append(c)
+        }
+        // 炸弹组（含逢人配同点：红桃级牌 rank 与级牌同组，与网页版一致）
+        for r in byRank.keys.sorted(by: { Rules.rankStrength($0, level: roundLevel) > Rules.rankStrength($1, level: roundLevel) }) {
+            if let cs = byRank[r], cs.count >= 4, rest.contains(where: { $0.id == cs[0].id }) {
+                pull(cs)
+            }
+        }
+        // 5/6 张成型牌型，反复取 main 最小的一组
+        var guardCount = 0
+        while rest.count >= 5 && guardCount < 10 {
+            guardCount += 1
+            let combos = AI.genCombos(hand: rest, level: roundLevel).filter { cs in
+                guard cs.count >= 5, let info = Rules.analyze(cs, level: roundLevel) else { return false }
+                return info.type == .full || info.type == .straight || info.type == .pairSeq
+                    || info.type == .trioSeq || info.type == .sflush
+            }
+            if combos.isEmpty { break }
+            let best = combos.min(by: { a, b in
+                let ia = Rules.analyze(a, level: roundLevel)
+                let ib = Rules.analyze(b, level: roundLevel)
+                return (ia?.main ?? 0) < (ib?.main ?? 0)
+            })
+            guard let pick = best else { break }
+            pull(pick)
+        }
+        // 三张、对子
+        for size in [3, 2] {
+            var g2: [Int: [Card]] = [:]
+            for c in rest where c.joker == 0 {
+                g2[c.rank, default: []].append(c)
+            }
+            for r in g2.keys.sorted(by: { Rules.rankStrength($0, level: roundLevel) > Rules.rankStrength($1, level: roundLevel) }) {
+                if let cs = g2[r], cs.count >= size {
+                    pull(Array(cs.prefix(size)))
+                }
+            }
+            if size == 2 {
+                for j in [1, 2] {
+                    let js = rest.filter { $0.joker == j }
+                    if js.count >= 2 { pull(Array(js.prefix(2))) }
+                }
+            }
+        }
+        for c in Rules.sortedHand(rest, level: roundLevel) {
+            groups.append([c])
+        }
+        return groups
+    }
+
+    /// 花色一键选同花顺：重复点同一花色换下一组（照网页版
+    /// findSuitFlushes：逢人配可补缺口，红桃时逢人配也可作本点牌）。
+    func selectSuitFlush(suit: Int) {
+        SoundManager.shared.click()
+        guard screen == .game, phase == .playing || phase == .tribute else { return }
+        let groups = findSuitFlushes(hand: hands[0], suit: suit)
+        if groups.isEmpty {
+            SoundManager.shared.error()
+            let suitText = ["♠", "♥", "♣", "♦"][max(0, min(3, suit))]
+            message = "你手里没有 \(suitText) 的同花顺"
+            return
+        }
+        let sig = groups.map { g in g.map { $0.id }.sorted().map { String($0) }.joined(separator: ",") }
+            .joined(separator: ";")
+        if sfCycleSuit == suit && sfCycleSig == sig {
+            sfCycleIdx = (sfCycleIdx + 1) % groups.count
+        } else {
+            sfCycleSuit = suit
+            sfCycleIdx = 0
+            sfCycleSig = sig
+        }
+        selectCards(groups[sfCycleIdx])
+        hintIdx = 0
+        let suitText = ["♠", "♥", "♣", "♦"][max(0, min(3, suit))]
+        message = "已选中 \(suitText) 同花顺（第 \(sfCycleIdx + 1)/\(groups.count) 组），点「出牌」即可打出"
+            + (groups.count > 1 ? "；再点一次 \(suitText) 换下一组" : "")
+    }
+
+    private func findSuitFlushes(hand: [Card], suit: Int) -> [[Card]] {
+        var byRank: [Int: [Card]] = [:]
+        var wilds: [Card] = []
+        for c in hand {
+            if c.joker != 0 { continue }
+            if c.isWild(level: roundLevel) { wilds.append(c); continue }
+            if c.suit == suit { byRank[c.rank, default: []].append(c) }
+        }
+        func faceOfVal(_ v: Int) -> Int { return (v == 1 || v == 14) ? 14 : v }
+        var groups: [(cards: [Card], main: Int)] = []
+        var seenSig = Set<String>()
+        for s in 1...10 {
+            let faces = (0..<5).map { faceOfVal(s + $0) }
+            var pick: [Card] = []
+            var missing = 0
+            var wildAsSelf = false
+            for f in faces {
+                if let cs = byRank[f], !cs.isEmpty {
+                    pick.append(cs[0])
+                } else if suit == 1 && f == roundLevel && !wilds.isEmpty {
+                    pick.append(wilds[0])
+                    wildAsSelf = true
+                } else {
+                    missing += 1
+                }
+            }
+            if missing > wilds.count - (wildAsSelf ? 1 : 0) { continue }
+            var combo = pick
+            var wi = wildAsSelf ? 1 : 0
+            for _ in 0..<missing {
+                combo.append(wilds[wi])
+                wi += 1
+            }
+            if combo.count != 5 { continue }
+            guard let info = Rules.analyze(combo, level: roundLevel), info.type == .sflush else { continue }
+            let sig = faces.map { String($0) }.joined(separator: ",") + "|w\(missing)" + (wildAsSelf ? "s" : "")
+            if seenSig.contains(sig) { continue }
+            seenSig.insert(sig)
+            groups.append((cards: combo, main: info.main))
+        }
+        groups.sort { $0.main < $1.main }
+        return groups.map { $0.cards }
+    }
+
+    func setTrustee(_ on: Bool) {
+        trustee = on
+        SoundManager.shared.click()
+        if on {
+            message = "已开启托管，AI 替你出牌 · 点任意手牌或再点托管取消"
+            if isPlayerTurn {
+                scheduleAI(seat: 0)
+            }
+        } else {
+            if currentSeat == 0 {
+                aiWork?.cancel()
+                aiWork = nil
+                if isPlayerTurn {
+                    countdown = 15
+                    armCountdown()
+                }
+            }
+            message = "已取消托管，恢复手动出牌"
+        }
+    }
+}
