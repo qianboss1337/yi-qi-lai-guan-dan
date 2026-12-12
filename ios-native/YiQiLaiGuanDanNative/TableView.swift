@@ -68,17 +68,19 @@ struct TableView: View {
                 seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34)
                 seatBadge(seat: 0).position(x: margin + 56, y: handTop - 34)
 
-                // 气泡
-                bubbleView(seat: 2).position(x: w / 2 + 158, y: 34)
-                bubbleView(seat: 1).position(x: margin + 138, y: h * 0.34 - 42)
-                bubbleView(seat: 3).position(x: w - margin - 138, y: h * 0.34 - 42)
-                bubbleView(seat: 0).position(x: margin + 218, y: handTop - 34)
+                // 气泡与各座位最近出牌：发牌期间整组不进视图树，
+                // 徽章计数低频更新触发重排时牌桌足够轻（v2.0.8 防掉帧）
+                if vm.phase != .dealing {
+                    bubbleView(seat: 2).position(x: w / 2 + 158, y: 34)
+                    bubbleView(seat: 1).position(x: margin + 138, y: h * 0.34 - 42)
+                    bubbleView(seat: 3).position(x: w - margin - 138, y: h * 0.34 - 42)
+                    bubbleView(seat: 0).position(x: margin + 218, y: handTop - 34)
 
-                // 各座位最近出牌
-                playedZone(seat: 2).position(x: w / 2, y: h * 0.31)
-                playedZone(seat: 1).position(x: w * 0.27, y: h * 0.38)
-                playedZone(seat: 3).position(x: w * 0.73, y: h * 0.38)
-                playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 66)
+                    playedZone(seat: 2).position(x: w / 2, y: h * 0.31)
+                    playedZone(seat: 1).position(x: w * 0.27, y: h * 0.38)
+                    playedZone(seat: 3).position(x: w * 0.73, y: h * 0.38)
+                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 66)
+                }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
                     messagePill.position(x: w / 2 + 30, y: h * 0.44)
@@ -88,24 +90,20 @@ struct TableView: View {
                     clockView.position(clockPosition(w: w, h: h, handTop: handTop))
                 }
 
-                // 发牌期间隐藏操作区与真实手牌（手牌由发牌层逐张飞入，
+                // 发牌期间操作区整组不渲染（手牌由发牌层逐张飞入，
                 // 落点与真实手牌完全一致，播完无缝衔接、不瞬间整排出现）
-                bottomControls
-                    .position(x: margin + 160, y: handTop - 82)
-                    .opacity(vm.phase == .dealing ? 0 : 1)
-                    .allowsHitTesting(vm.phase != .dealing)
-                    .animation(.easeInOut(duration: 0.35),
-                               value: vm.phase == .dealing)
+                if vm.phase != .dealing {
+                    bottomControls
+                        .position(x: margin + 160, y: handTop - 82)
+                        .transition(.opacity)
 
-                actionCluster(defaultPos: actionDefault,
-                              minX: margin + actionHalfW,
-                              maxX: w - margin - actionHalfW,
-                              minY: 96, maxY: handTop - 42)
-                    .position(actionPos)
-                    .opacity(vm.phase == .dealing ? 0 : 1)
-                    .allowsHitTesting(vm.phase != .dealing)
-                    .animation(.easeInOut(duration: 0.35),
-                               value: vm.phase == .dealing)
+                    actionCluster(defaultPos: actionDefault,
+                                  minX: margin + actionHalfW,
+                                  maxX: w - margin - actionHalfW,
+                                  minY: 96, maxY: handTop - 42)
+                        .position(actionPos)
+                        .transition(.opacity)
+                }
 
                 // 发牌期间不渲染真实手牌（27 张带阴影牌面在发牌层
                 // 下方参与合成是掉帧元凶之一）；发牌层落点与真实
@@ -127,9 +125,18 @@ struct TableView: View {
                                                     w: w, h: h, handTop: handTop))
                 }
                 if vm.phase == .dealing {
-                    DealOverlayView(vm: vm, hand: myHand, w: w, h: h,
-                                    cardW: cardW, handTop: handTop,
-                                    handH: handH)
+                    // Core Animation 硬件加速发牌层（DealAnimationView）：
+                    // 动画由渲染服务器驱动，SwiftUI 不再逐帧重建牌视图
+                    DealAnimationView(
+                        hand: myHand, levelRank: vm.roundLevel,
+                        levelRankText: vm.levelRankText,
+                        firstMarkSeat: vm.firstMarkSeat,
+                        dealID: vm.dealStartedAt.timeIntervalSince1970,
+                        startedAt: vm.dealStartedAt,
+                        w: w, h: h, cardW: cardW,
+                        handTop: handTop, handH: handH)
+                        .frame(width: w, height: h)
+                        .position(x: w / 2, y: h / 2)
                 }
                 if vm.phase == .tribute && !vm.tributeNote.isEmpty {
                     tributePanel
@@ -141,6 +148,8 @@ struct TableView: View {
                 }
             }
             .frame(width: w, height: h)
+            .animation(.easeInOut(duration: 0.35),
+                       value: vm.phase == .dealing)
         }
         .onChange(of: vm.bombFx) { _, newValue in
             guard !newValue.isEmpty else { return }
@@ -688,15 +697,12 @@ struct TableView: View {
 
     // MARK: - 阶段面板
 
-    // MARK: - 发牌动画（v2.0.5，不可跳过，约 2.8 秒）
+    // MARK: - 发牌动画（不可跳过，约 2.8 秒）
     //
-    // 中央牌堆逐轮顺时针连发：每轮每家 2 张（共 14 轮 56 手），
-    // 牌背带弧线/旋转/缩放飞向三家面前落摞；自己手牌正面逐张
-    // 飞入底部抬高的一排，随后理牌滑入最终定位（与真实手牌
-    // 坐标完全一致）；再浮现中央级牌提示与首出标记，播完由
-    // 状态机自动衔接进贡/开打并启动倒计时。点按只防误触、
-    // 不结束动画（Hayden 明确要求不可跳过）。
-    // TimelineView 按真实时间插值，120Hz 下逐帧流畅。
+    // 实现在 DealAnimationView.swift：Core Animation 硬件加速，
+    // 中央牌堆逐轮顺时针连发四家、自己手牌逐张飞入后理牌定位、
+    // 级牌提示与首出标记后状态机才衔接进贡/开打并启动倒计时。
+    // 点按只防误触、不结束动画（Hayden 明确要求不可跳过）。
 
     /// 首出标记位置：首出玩家出牌区居中。
     private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
@@ -780,393 +786,6 @@ struct TableView: View {
             .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
             .position(x: w / 2, y: h / 2)
         }
-    }
-}
-
-/// 发牌动画层（独立结构体，隔离 SwiftUI 类型检查负担）。
-private struct DealOverlayView: View {
-    @ObservedObject var vm: GameViewModel
-    var hand: [Card]
-    var w: CGFloat
-    var h: CGFloat
-    var cardW: CGFloat
-    var handTop: CGFloat
-    var handH: CGFloat
-
-    private func clamp01(_ v: Double) -> Double { min(max(v, 0), 1) }
-    private func easeOutCubic(_ v: Double) -> Double {
-        let t = clamp01(v)
-        return 1 - pow(1 - t, 3)
-    }
-    private func easeInOut(_ v: Double) -> Double {
-        let t = clamp01(v)
-        return t * t * (3 - 2 * t)
-    }
-    private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat {
-        a + (b - a) * CGFloat(t)
-    }
-    private func bezier(_ from: CGPoint, _ control: CGPoint,
-                        _ to: CGPoint, _ t: Double) -> CGPoint {
-        let u = 1 - t
-        let x = u * u * Double(from.x) + 2 * u * t * Double(control.x)
-            + t * t * Double(to.x)
-        let y = u * u * Double(from.y) + 2 * u * t * Double(control.y)
-            + t * t * Double(to.y)
-        return CGPoint(x: CGFloat(x), y: CGFloat(y))
-    }
-
-    /// 首出标记位置：首出玩家出牌区居中（与主牌桌一致）。
-    private func firstMarkPosition(seat: Int, w: CGFloat, h: CGFloat,
-                                   handTop: CGFloat) -> CGPoint {
-        switch seat {
-        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
-        case 2: return CGPoint(x: w / 2, y: h * 0.31)
-        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
-        }
-    }
-
-    /// 当前需要渲染的发牌手：已开始发出的；三家的牌落摞后
-    /// 由牌摞接管显示、不再渲染飞行牌；自己的牌落入底排后保留。
-    private func activeEmissions(elapsed: Double) -> [Int] {
-        (0..<DealTiming.emissions).filter { emission in
-            let start = DealTiming.startDelay
-                + Double(emission) * DealTiming.emitInterval
-            guard elapsed >= start else { return false }
-            if emission % 4 == 0 { return true }
-            return elapsed < start + DealTiming.flightDuration + 0.04
-        }
-    }
-
-    private func deckPosition(w: CGFloat, h: CGFloat) -> CGPoint {
-        CGPoint(x: w / 2, y: h * 0.40)
-    }
-
-    /// 三家落摞位置（各玩家面前，安全区内）。
-    private func dealPilePosition(seat: Int, w: CGFloat, h: CGFloat,
-                                  handTop: CGFloat) -> CGPoint {
-        let sideX = min(172, w * 0.25)
-        switch seat {
-        case 1: return CGPoint(x: sideX, y: h * 0.38)
-        case 2: return CGPoint(x: w / 2, y: max(116, h * 0.24))
-        case 3: return CGPoint(x: w - sideX, y: h * 0.38)
-        default: return CGPoint(x: w / 2, y: handTop - 66)
-        }
-    }
-
-    var body: some View {
-        TimelineView(.animation) { timeline in
-            let elapsed = max(0, timeline.date.timeIntervalSince(vm.dealStartedAt))
-            ZStack {
-                Color.black.opacity(0.20).ignoresSafeArea()
-
-                // 三家已落摞的牌背（随发牌逐摞长高）
-                ForEach(1..<4, id: \.self) { seat in
-                    dealPileView(seat: seat, elapsed: elapsed, w: w, h: h,
-                                 handTop: handTop)
-                }
-
-                deckView(elapsed: elapsed, w: w, h: h)
-
-                // 飞行中的牌 + 自己已落入底排的手牌。
-                // 每帧先按时间窗过滤（整数运算），未开始/已落摞的
-                // 不建视图，避免 120Hz 下全量重建 56 手牌视图。
-                ForEach(activeEmissions(elapsed: elapsed), id: \.self) { emission in
-                    dealFlightView(emission: emission, elapsed: elapsed,
-                                   w: w, h: h, cardW: cardW,
-                                   handTop: handTop, handH: handH)
-                }
-
-                if elapsed < DealTiming.settleStart {
-                    Text("发牌中…")
-                        .font(.system(size: 15, weight: .heavy, design: .rounded))
-                        .foregroundStyle(Theme.goldLight)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 6)
-                        .background(Color.black.opacity(0.45), in: Capsule())
-                        .overlay(Capsule().strokeBorder(
-                            Theme.gold.opacity(0.55), lineWidth: 1))
-                        .opacity(clamp01(elapsed / 0.25)
-                                 * clamp01((DealTiming.settleStart - elapsed) / 0.25))
-                        .position(x: w / 2, y: h * 0.40 + 64)
-                        .allowsHitTesting(false)
-                }
-
-                if elapsed >= DealTiming.levelStart {
-                    levelPromptView(elapsed: elapsed)
-                        .position(x: w / 2, y: h * 0.42)
-                }
-
-                if elapsed >= DealTiming.firstMarkStart, vm.firstMarkSeat >= 0 {
-                    FirstMarkView()
-                        .scaleEffect(CGFloat(0.6 + 0.4 * easeOutCubic(
-                            (elapsed - DealTiming.firstMarkStart) / 0.24)))
-                        .opacity(easeOutCubic(
-                            (elapsed - DealTiming.firstMarkStart) / 0.24))
-                        .position(firstMarkPosition(seat: vm.firstMarkSeat,
-                                                    w: w, h: h,
-                                                    handTop: handTop))
-                }
-            }
-            .contentShape(Rectangle())
-            // 发牌不可跳过：吞掉点按防误触，不结束动画
-            .onTapGesture { }
-        }
-    }
-
-    /// 中央牌堆：三层牌背叠放 + 金色呼吸光圈，连发中渐缩、理牌时淡出。
-    @ViewBuilder
-    private func deckView(elapsed: Double, w: CGFloat, h: CGFloat) -> some View {
-        let appear = easeOutCubic(elapsed / 0.18)
-        let fade = 1 - clamp01((elapsed - DealTiming.settleStart)
-                               / (DealTiming.settleEnd - DealTiming.settleStart))
-        if fade > 0.01 {
-            let center = deckPosition(w: w, h: h)
-            let shrink = 1 - 0.14 * clamp01(elapsed / DealTiming.settleStart)
-            ZStack {
-                Circle()
-                    .strokeBorder(Theme.gold.opacity(0.45), lineWidth: 2)
-                    .frame(width: 92, height: 92)
-                    .scaleEffect(CGFloat(1 + 0.07 * sin(elapsed * 6)))
-                    .opacity(0.75)
-                ForEach(0..<3, id: \.self) { i in
-                    CardBackView(width: 46, flat: true).equatable()
-                        .rotationEffect(.degrees(Double(i - 1) * 5))
-                        .offset(x: CGFloat(i - 1) * 3, y: CGFloat(1 - i) * 3)
-                }
-            }
-            .scaleEffect(CGFloat((0.7 + 0.3 * appear) * shrink))
-            .opacity(appear * fade)
-            .position(center)
-            .allowsHitTesting(false)
-        }
-    }
-
-    /// 三家面前已落摞牌背：左/右横排扇形，对家竖列，随张数长高。
-    @ViewBuilder
-    private func dealPileView(seat: Int, elapsed: Double, w: CGFloat,
-                              h: CGFloat, handTop: CGFloat) -> some View {
-        let landed = dealLandedCount(seat: seat, elapsed: elapsed)
-        if landed > 0 {
-            let backs = min(8, (landed + 3) / 4)
-            let center = dealPilePosition(seat: seat, w: w, h: h,
-                                          handTop: handTop)
-            ZStack {
-                ForEach(0..<backs, id: \.self) { i in
-                    let offset = CGFloat(i) - CGFloat(backs - 1) / 2
-                    CardBackView(width: 36, flat: true).equatable()
-                        .rotationEffect(.degrees(seat == 1 ? -90
-                                                 : (seat == 3 ? 90 : 0)))
-                        .offset(x: seat == 2 ? offset * 2 : offset * 10,
-                                y: seat == 2 ? offset * 9 : offset * 1.5)
-                }
-            }
-            .position(center)
-            .allowsHitTesting(false)
-        }
-    }
-
-    private func dealLandedCount(seat: Int, elapsed: Double) -> Int {
-        var count = 0
-        for flightIndex in 0..<14 {
-            let emission = flightIndex * 4 + seat
-            let landAt = DealTiming.startDelay
-                + Double(emission) * DealTiming.emitInterval
-                + DealTiming.flightDuration + 0.03
-            if elapsed >= landAt {
-                count += flightIndex < 13 ? 2 : 1
-            }
-        }
-        return min(27, count)
-    }
-
-    @ViewBuilder
-    private func dealFlightView(emission: Int, elapsed: Double,
-                                w: CGFloat, h: CGFloat, cardW: CGFloat,
-                                handTop: CGFloat, handH: CGFloat) -> some View {
-        let seat = emission % 4
-        let flightIndex = emission / 4
-        if seat == 0 {
-            // 自己手牌：正面逐张飞入底排（排序后的顺序）
-            let indices = [flightIndex * 2, flightIndex * 2 + 1]
-                .filter { $0 < hand.count }
-            ForEach(indices, id: \.self) { index in
-                ownDealCardView(index: index, emission: emission,
-                                pairOffset: index - flightIndex * 2,
-                                elapsed: elapsed, w: w, h: h, cardW: cardW,
-                                handTop: handTop, handH: handH)
-                    .zIndex(Double(index))
-            }
-        } else {
-            // 三家：牌背成对飞出，落入面前牌摞后由牌摞接管显示
-            let pairCount = flightIndex < 13 ? 2 : 1
-            ForEach(0..<pairCount, id: \.self) { i in
-                otherDealCardView(seat: seat, emission: emission,
-                                  pairOffset: i, elapsed: elapsed,
-                                  w: w, h: h, handTop: handTop)
-                    .zIndex(Double(emission))
-            }
-        }
-    }
-
-    /// 自己一张手牌的飞行 → 落入抬高底排 → 理牌滑入最终定位。
-    @ViewBuilder
-    private func ownDealCardView(index: Int, emission: Int, pairOffset: Int,
-                                 elapsed: Double, w: CGFloat, h: CGFloat,
-                                 cardW: CGFloat, handTop: CGFloat,
-                                 handH: CGFloat) -> some View {
-        let start = DealTiming.startDelay
-            + Double(emission) * DealTiming.emitInterval
-            + Double(pairOffset) * 0.035
-        let p = clamp01((elapsed - start) / DealTiming.flightDuration)
-        if p > 0 {
-            let layout = ownCardLayout(index: index, p: p, elapsed: elapsed,
-                                       w: w, h: h, cardW: cardW,
-                                       handTop: handTop, handH: handH)
-            CardView(card: hand[index], width: cardW, selected: false,
-                     levelRank: vm.roundLevel, flat: true)
-                .equatable()
-                .rotationEffect(.degrees(layout.rotation))
-                .scaleEffect(layout.scale)
-                .position(layout.pos)
-                .allowsHitTesting(false)
-        }
-    }
-
-    /// 自己手牌在发牌中的位置/转角/缩放（纯计算，非 ViewBuilder）。
-    private func ownCardLayout(index: Int, p: Double, elapsed: Double,
-                               w: CGFloat, h: CGFloat, cardW: CGFloat,
-                               handTop: CGFloat, handH: CGFloat)
-        -> (pos: CGPoint, rotation: Double, scale: CGFloat) {
-        let finalPos = ownCardFinalPosition(index: index, w: w,
-                                            cardW: cardW,
-                                            handTop: handTop, handH: handH)
-        // 落入时先在抬高、微倾、略放大的一排，理牌时滑入定位
-        let raisedPos = CGPoint(
-            x: w / 2 + (finalPos.x - w / 2) * 0.97,
-            y: finalPos.y - 28)
-        let settle = easeInOut((elapsed - DealTiming.settleStart)
-                               / (DealTiming.settleEnd - DealTiming.settleStart))
-        let tilt = Double((index % 5) - 2) * 2.2
-        if p < 1 {
-            let e = easeOutCubic(p)
-            let deck = deckPosition(w: w, h: h)
-            let control = CGPoint(
-                x: (deck.x + raisedPos.x) / 2
-                    + CGFloat((index % 3) - 1) * 26,
-                y: min(deck.y, raisedPos.y) - 46)
-            return (pos: bezier(deck, control, raisedPos, e),
-                    rotation: Double(lerp(-16, CGFloat(tilt), e)),
-                    scale: lerp(0.78, 1.07, e)
-                        + CGFloat(sin(p * Double.pi)) * 0.10)
-        }
-        return (pos: CGPoint(x: lerp(raisedPos.x, finalPos.x, settle),
-                             y: lerp(raisedPos.y, finalPos.y, settle)),
-                rotation: tilt * (1 - settle),
-                scale: lerp(1.07, 1.0, settle))
-    }
-
-    /// 与 normalHand 完全一致的最终落点，保证播完无缝衔接真实手牌。
-    private func ownCardFinalPosition(index: Int, w: CGFloat, cardW: CGFloat,
-                                      handTop: CGFloat,
-                                      handH: CGFloat) -> CGPoint {
-        let n = max(hand.count, 1)
-        let avail = w - 24
-        let step: CGFloat = n > 1
-            ? min(cardW * 0.64, (avail - cardW) / CGFloat(n - 1))
-            : 0
-        let totalW = cardW + CGFloat(max(0, n - 1)) * step
-        let startX = (w - totalW) / 2
-        return CGPoint(x: startX + CGFloat(index) * step + cardW / 2,
-                       y: handTop + handH - 6 - cardW * 0.71)
-    }
-
-    /// 三家一张牌背的飞行：弧线 + 旋转到落摞朝向 + 缩放。
-    @ViewBuilder
-    private func otherDealCardView(seat: Int, emission: Int, pairOffset: Int,
-                                   elapsed: Double, w: CGFloat, h: CGFloat,
-                                   handTop: CGFloat) -> some View {
-        let start = DealTiming.startDelay
-            + Double(emission) * DealTiming.emitInterval
-            + Double(pairOffset) * 0.03
-        let p = clamp01((elapsed - start) / DealTiming.flightDuration)
-        if p > 0 && p < 1 {
-            let e = easeOutCubic(p)
-            let deck = deckPosition(w: w, h: h)
-            let pile = dealPilePosition(seat: seat, w: w, h: h,
-                                        handTop: handTop)
-            let fan = CGFloat((emission / 4) % 5 - 2) * 5
-            let target = CGPoint(x: pile.x + (seat == 2 ? fan * 0.4 : fan),
-                                 y: pile.y + (seat == 2 ? fan : fan * 0.15))
-            let control = CGPoint(x: (deck.x + target.x) / 2,
-                                  y: min(deck.y, target.y) - 52)
-            let endRotation: CGFloat = seat == 1 ? -90 : (seat == 3 ? 90 : 0)
-            CardBackView(width: 36, flat: true)
-                .equatable()
-                .rotationEffect(.degrees(Double(lerp(-18, endRotation, e))))
-                .scaleEffect(lerp(0.80, 1.0, e)
-                             + CGFloat(sin(p * Double.pi)) * 0.12)
-                .position(bezier(deck, control, target, e))
-                .allowsHitTesting(false)
-        }
-    }
-
-    /// 中央级牌提示：白牌大红字级牌 + 「本局打 X · 逢人配 ♥X」，
-    /// 弹性浮现、停留、淡出后由首出标记接棒。
-    private func levelPromptView(elapsed: Double) -> some View {
-        let pop = easeOutCubic((elapsed - DealTiming.levelStart) / 0.24)
-        let fadeOut = 1 - clamp01((elapsed - 2.60)
-                                  / (DealTiming.total - 2.60))
-        return HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(LinearGradient(
-                        colors: [Color.white,
-                                 Color(red: 0.96, green: 0.94, blue: 0.88)],
-                        startPoint: .top, endPoint: .bottom))
-                VStack(spacing: 0) {
-                    Text(vm.levelRankText)
-                        .font(.system(size: 40, weight: .black, design: .rounded))
-                        .foregroundStyle(Theme.cardRed)
-                    Text("♥")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(Theme.cardRed)
-                }
-                Text("级牌")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(LinearGradient(
-                        colors: [Color(red: 1.0, green: 0.55, blue: 0.10),
-                                 Color(red: 0.92, green: 0.35, blue: 0.05)],
-                        startPoint: .top, endPoint: .bottom), in: Capsule())
-                    .offset(x: 26, y: -34)
-            }
-            .frame(width: 62, height: 88)
-            .overlay(RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Theme.gold, lineWidth: 1.6))
-            .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("本局打 \(vm.levelRankText)")
-                    .font(.system(size: 26, weight: .black, design: .rounded))
-                    .foregroundStyle(Theme.goldGradient)
-                Text("逢人配 ♥\(vm.levelRankText)")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Theme.cream)
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .background(Theme.navy.opacity(0.92),
-                    in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18)
-            .strokeBorder(Theme.goldBorder, lineWidth: 1.6))
-        .shadow(color: .black.opacity(0.55), radius: 16, y: 8)
-        .scaleEffect(CGFloat(0.72 + 0.28 * pop))
-        .opacity(pop * fadeOut)
-        .allowsHitTesting(false)
     }
 }
 

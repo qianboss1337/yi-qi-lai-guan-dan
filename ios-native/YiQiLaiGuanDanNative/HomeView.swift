@@ -37,7 +37,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.7")
+                        Text("v2.0.8")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)

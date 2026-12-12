@@ -40,8 +40,8 @@ enum GameMode { case quick, full }
 /// 发牌动画时序（v2.0.5，不可跳过，总时长约 2.8 秒）：
 /// 中央牌堆逐轮顺时针连发（每轮每家 2 张、共 14 轮）→ 自己手牌
 /// 理牌滑入定位 → 中央级牌提示 → 首出标记 → 进贡/开打倒计时。
-/// TableView 的 TimelineView 与本状态机共用同一组常量，保证画面与
-/// 状态切换严格同步（120Hz 下按真实时间插值，不写死帧率）。
+/// DealAnimationView 的 Core Animation 与本状态机共用同一组常量，
+/// 保证画面与状态切换严格同步。
 enum DealTiming {
     static let startDelay = 0.14        // 牌堆出现后开始连发
     static let emitInterval = 0.024     // 每 24ms 发一手（2 张）

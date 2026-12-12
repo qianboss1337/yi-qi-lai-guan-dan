@@ -11,7 +11,6 @@ struct ContentView: View {
     @State private var showLaunch = true
     @State private var showRules = false
     @State private var showSettings = false
-    @StateObject private var fpsMeter = FPSMeter()
 
     init(vm: GameViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -34,21 +33,10 @@ struct ContentView: View {
                 }
 
                 if settings.fps {
-                    VStack {
-                        HStack {
-                            Text("\(fpsMeter.fps) FPS")
-                                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Theme.goldLight)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.45), in: Capsule())
-                                .padding(.leading, 12)
-                                .padding(.top, 6)
-                            Spacer()
-                        }
-                        Spacer()
-                    }
-                    .allowsHitTesting(false)
+                    // 独立子视图持有帧率计：每 0.5 秒的 FPS 更新
+                    // 只重排这个小标签，不触发整桌重排（防发牌掉帧）
+                    FPSLabelView()
+                        .allowsHitTesting(false)
                 }
 
                 if showRules {
@@ -88,7 +76,6 @@ struct ContentView: View {
                     // 横屏打开直接锁定横屏，之后不再能转回竖屏
                     AppDelegate.lockLandscape()
                 }
-                fpsMeter.setEnabled(settings.fps)
             }
             .onChange(of: landscape) { _, isLandscape in
                 if isLandscape {
@@ -99,9 +86,6 @@ struct ContentView: View {
                     // 旋转提示随之永久退休，不再触发
                     AppDelegate.lockLandscape()
                 }
-            }
-            .onChange(of: settings.fps) { _, enabled in
-                fpsMeter.setEnabled(enabled)
             }
         }
         // 内容层尊重安全区（横屏灵动岛/Home 指示条不遮挡），
@@ -143,6 +127,30 @@ private struct RotateHintView: View {
                 tilted = true
             }
         }
+    }
+}
+
+/// 左上角帧率标签（独立持有 FPSMeter，更新不波及牌桌）。
+private struct FPSLabelView: View {
+    @StateObject private var meter = FPSMeter()
+
+    var body: some View {
+        VStack {
+            HStack {
+                Text("\(meter.fps) FPS")
+                    .font(.system(size: 12, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Theme.goldLight)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+                    .padding(.leading, 12)
+                    .padding(.top, 6)
+                Spacer()
+            }
+            Spacer()
+        }
+        .onAppear { meter.setEnabled(true) }
+        .onDisappear { meter.setEnabled(false) }
     }
 }
 
