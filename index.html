@@ -785,6 +785,81 @@
         animation:titleShine 5.5s linear infinite; filter:drop-shadow(0 3px 10px rgba(0,0,0,.55)) drop-shadow(0 0 24px rgba(245,185,33,.22)); }
       .rg-sub{ margin:.7rem 0 0; font-size:.92rem; font-weight:700; letter-spacing:.2em; padding-left:.2em; color:#9fd8cb; text-shadow:0 2px 8px rgba(0,0,0,.6); }
       @media (prefers-reduced-motion: reduce){ .rg-phone,.rg-arc,.rg-title,.rg-inner{ animation:none !important; } .rg-phone{ transform:rotate(-45deg); } }
+
+      /* ---------- Liquid Glass buttons (v1.1.0) ----------
+         Every tappable button becomes a piece of tinted glass floating
+         over the table / home backdrop: the colour of each button is kept
+         as a translucent tint, the scene behind it is blurred and
+         saturated through backdrop-filter, a soft specular gloss sits
+         on the top half (::before), and a bright rim + inner edge light
+         sell the thick-glass edge. The drop shadow is a soft ambient
+         one (no hard 3px bottom bar) so the buttons read as floating
+         glass, and :active squashes them slightly like liquid settling.
+         Buttons whose ::after already carries the shine sweep (.hbtn,
+         .mode-btn) keep it — the sweep runs above the gloss. Where
+         backdrop-filter is unavailable the tints are opaque enough to
+         stay readable on their own. */
+      .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x{
+        position:relative;
+        -webkit-backdrop-filter:blur(18px) saturate(180%) brightness(1.07);
+        backdrop-filter:blur(18px) saturate(180%) brightness(1.07);
+        border:1px solid rgba(255,255,255,.48);
+        box-shadow:
+          inset 0 1px 1px rgba(255,255,255,.65),
+          inset 0 -1px 1px rgba(255,255,255,.14),
+          inset 1px 0 2px rgba(255,255,255,.16),
+          inset -1px 0 2px rgba(255,255,255,.08),
+          inset 0 0 0 1px rgba(255,255,255,.06),
+          0 10px 28px rgba(0,18,14,.28),
+          0 2px 8px rgba(0,18,14,.20);
+        transition:transform .16s cubic-bezier(.3,1.4,.5,1), box-shadow .18s ease, filter .18s ease, background .18s ease, color .15s ease;
+      }
+      .btn::before,.hbtn::before,.mode-btn::before,.minor-btn::before,.suit-btn::before,.bar-btn::before,.set-toggle::before,.modal-x::before{
+        content:""; position:absolute; inset:1px; bottom:auto; height:52%;
+        border-radius:inherit; border-bottom-left-radius:60% 100%; border-bottom-right-radius:60% 100%;
+        background:linear-gradient(180deg, rgba(255,255,255,.38), rgba(255,255,255,.10) 58%, rgba(255,255,255,0));
+        pointer-events:none; z-index:0;
+      }
+      /* the gloss must never dim the label: real content rides above it */
+      .btn>*,.bar-btn>*,.minor-btn>*,.set-toggle>*,.suit-btn>*,.modal-x>*{ position:relative; z-index:1; }
+      /* --- tints: each button keeps its colour, turned to glass --- */
+      .btn{ overflow:hidden; background:linear-gradient(155deg, rgba(120,235,205,.52), rgba(21,161,134,.46) 55%, rgba(10,114,99,.52)); text-shadow:0 1px 3px rgba(0,40,32,.45); }
+      .btn.primary,.btn.pass,.btn.play.ready{ background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.62) 55%, rgba(217,147,13,.66)); color:#5f3a00; border-color:rgba(255,246,200,.75); text-shadow:0 1px 0 rgba(255,255,255,.35); }
+      .btn.hintb,.bar-btn{ background:linear-gradient(155deg, rgba(150,205,255,.55), rgba(58,140,220,.48) 55%, rgba(28,96,180,.55)); }
+      .bar-btn{ overflow:hidden; border-radius:999px; border-color:rgba(200,230,255,.6); text-shadow:0 1px 3px rgba(0,30,70,.4); }
+      .btn.play{ background:linear-gradient(155deg, rgba(210,220,215,.48), rgba(130,145,138,.44) 55%, rgba(95,110,103,.5)); }
+      .hbtn{ overflow:hidden; background:linear-gradient(155deg, rgba(90,115,190,.42), rgba(16,28,64,.48) 58%, rgba(8,14,34,.55)); border-color:rgba(232,201,106,.65); color:#ffe9a8; }
+      .hbtn.playing,.hbtn[aria-pressed="true"]{ background:linear-gradient(155deg, rgba(255,240,170,.8), rgba(245,185,33,.64) 55%, rgba(217,147,13,.68)); color:#5a3800; border-color:rgba(255,246,200,.8); box-shadow:inset 0 1px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px rgba(0,18,14,.28), 0 0 20px rgba(245,185,33,.5); }
+      .mode-btn{ border-width:1px; }
+      .mode-btn.gold{ background:linear-gradient(155deg, rgba(255,240,170,.74), rgba(245,185,33,.58) 55%, rgba(217,147,13,.62)); border-color:rgba(255,246,200,.78); box-shadow:inset 0 1px 1px rgba(255,255,255,.7), inset 0 -1px 1px rgba(255,255,255,.16), inset 0 0 24px rgba(255,255,255,.14), 0 16px 36px rgba(0,10,8,.42), 0 0 26px rgba(245,185,33,.28); }
+      .mode-btn.navy{ background:linear-gradient(155deg, rgba(96,124,205,.40), rgba(14,26,62,.50) 58%, rgba(6,11,28,.58)); border-color:rgba(232,201,106,.62); box-shadow:inset 0 1px 1px rgba(255,255,255,.5), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 24px rgba(62,201,171,.14), 0 16px 36px rgba(0,10,8,.48); }
+      .minor-btn{ overflow:hidden; background:linear-gradient(155deg, rgba(255,255,255,.16), rgba(120,150,220,.12) 55%, rgba(10,24,52,.34)); border-color:rgba(232,201,106,.6); }
+      .suit-btn{ overflow:hidden; background:radial-gradient(circle at 32% 24%, rgba(255,255,255,.34), rgba(255,255,255,0) 52%), linear-gradient(155deg, rgba(90,200,170,.44), rgba(16,90,74,.5) 60%, rgba(6,50,40,.56)); border-color:rgba(255,255,255,.5); }
+      .set-toggle{ overflow:hidden; background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.6) 55%, rgba(217,147,13,.64)); border-color:rgba(255,246,200,.75); color:#5f3a00; text-shadow:0 1px 0 rgba(255,255,255,.35); }
+      .set-toggle.off{ background:linear-gradient(155deg, rgba(235,240,238,.6), rgba(165,178,172,.52) 55%, rgba(125,140,133,.56)); border-color:rgba(255,255,255,.55); color:#3d4a45; text-shadow:none; }
+      .bar-btn.trustee.on{ background:linear-gradient(155deg, rgba(255,240,170,.8), rgba(245,185,33,.64) 55%, rgba(217,147,13,.68)); color:#5a3800; border-color:rgba(255,246,200,.8); box-shadow:inset 0 1px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px rgba(0,18,14,.28), 0 0 18px rgba(245,185,33,.5); text-shadow:0 1px 0 rgba(255,255,255,.35); }
+      .modal-x{ overflow:hidden; background:linear-gradient(155deg, rgba(90,115,190,.42), rgba(16,28,64,.5) 58%, rgba(8,14,34,.56)); border-color:rgba(232,201,106,.65); }
+      .modal .btn{ overflow:hidden; }
+      /* --- liquid press / hover: a small squash + brighter glass --- */
+      @media (hover:hover){
+        .btn:not(:disabled):hover,.hbtn:hover,.mode-btn:hover,.minor-btn:hover,.suit-btn:hover,.bar-btn:hover,.set-toggle:hover,.modal-x:hover{ filter:brightness(1.09) saturate(1.06); }
+      }
+      .btn:not(:disabled):active,.bar-btn:active,.minor-btn:active,.set-toggle:active{ transform:translateY(1px) scale(.97); box-shadow:inset 0 1px 1px rgba(255,255,255,.55), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 0 1px rgba(255,255,255,.06), 0 4px 14px rgba(0,18,14,.26), 0 1px 4px rgba(0,18,14,.2); }
+      .btn.primary:not(:disabled):active{ box-shadow:inset 0 1px 1px rgba(255,255,255,.6), inset 0 -1px 1px rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.06), 0 4px 14px rgba(0,18,14,.26), 0 1px 4px rgba(0,18,14,.2); }
+      .hbtn:active{ transform:translateY(1px) scale(.96); box-shadow:inset 0 1px 1px rgba(255,255,255,.55), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 0 1px rgba(255,255,255,.06), 0 4px 14px rgba(0,18,14,.3); }
+      .mode-btn:active{ transform:translateY(2px) scale(.975); }
+      .suit-btn:active{ transform:translateY(1px) scale(.94); }
+      .modal-x:active{ transform:scale(.92); }
+      .btn:disabled{ -webkit-backdrop-filter:blur(10px) saturate(140%); backdrop-filter:blur(10px) saturate(140%); }
+      @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+        .btn{ background:linear-gradient(180deg,#2fbfa5,#0d8567); }
+        .btn.primary,.btn.pass,.btn.play.ready,.set-toggle{ background:linear-gradient(180deg,#ffe066,#f5a623); }
+        .btn.hintb,.bar-btn{ background:linear-gradient(180deg,#4aa8e8,#2470c2); }
+        .hbtn,.modal-x{ background:linear-gradient(165deg,#1d2c55,#060b1c); }
+        .mode-btn.gold{ background:linear-gradient(165deg,#ffe98a,#d9930d); }
+        .mode-btn.navy{ background:linear-gradient(165deg,#1d2c55,#060b1c); }
+        .minor-btn{ background:rgba(10,24,52,.85); }
+      }
     </style>
   </head>
   <body>
@@ -922,7 +997,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.0.0">v1.0.0</div>
+      <div class="home-version" aria-label="游戏版本 v1.1.0">v1.1.0</div>
     </div>
 
     <!-- rotate gate: forced landscape. Shown by the CSS orientation
