@@ -1141,7 +1141,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.3.3">v1.3.3</div>
+      <div class="home-version" aria-label="游戏版本 v1.3.4">v1.3.4</div>
     </div>
 
     <!-- orientation veil: opaque teal cover raised by JS for the whole
@@ -1327,28 +1327,41 @@
         } catch(e){ return null; }
         return ctx;
       }
+      /* tone / noise are the leaf of EVERY sound path, and every button
+         handler plays its click sound BEFORE doing its real work. Some
+         Android webview kernels ship a half-built WebAudio where the
+         AudioContext constructs fine (so ensure() succeeds) but node
+         calls throw — an uncaught throw there would kill the click
+         handler mid-flight and the button would look stone dead (the
+         home mode buttons never reaching startGame). Swallow audio
+         failures at the leaf: a broken sound engine must never be
+         able to take a button, or the game, down with it. */
       function tone(freq, t, dur, type, vol, dest, glideTo){
         if (!ctx || !freq) return;
-        var o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = type || 'triangle'; o.frequency.setValueAtTime(freq, t);
-        if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t + dur);
-        g.gain.setValueAtTime(0.0001, t);
-        g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-        o.connect(g); g.connect(dest || sfxGain);
-        o.start(t); o.stop(t + dur + 0.05);
+        try {
+          var o = ctx.createOscillator(), g = ctx.createGain();
+          o.type = type || 'triangle'; o.frequency.setValueAtTime(freq, t);
+          if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t + dur);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+          o.connect(g); g.connect(dest || sfxGain);
+          o.start(t); o.stop(t + dur + 0.05);
+        } catch(e){}
       }
       function noise(t, dur, vol, freq){
         if (!ctx) return;
-        var len = Math.max(1, Math.floor(ctx.sampleRate * dur));
-        var buf = ctx.createBuffer(1, len, ctx.sampleRate);
-        var d = buf.getChannelData(0);
-        for (var i=0;i<len;i++) d[i] = (Math.random()*2-1) * (1 - i/len);
-        var src = ctx.createBufferSource(); src.buffer = buf;
-        var flt = ctx.createBiquadFilter(); flt.type='bandpass'; flt.frequency.value = freq || 1800; flt.Q.value = 0.8;
-        var g = ctx.createGain(); g.gain.value = vol;
-        src.connect(flt); flt.connect(g); g.connect(sfxGain);
-        src.start(t);
+        try {
+          var len = Math.max(1, Math.floor(ctx.sampleRate * dur));
+          var buf = ctx.createBuffer(1, len, ctx.sampleRate);
+          var d = buf.getChannelData(0);
+          for (var i=0;i<len;i++) d[i] = (Math.random()*2-1) * (1 - i/len);
+          var src = ctx.createBufferSource(); src.buffer = buf;
+          var flt = ctx.createBiquadFilter(); flt.type='bandpass'; flt.frequency.value = freq || 1800; flt.Q.value = 0.8;
+          var g = ctx.createGain(); g.gain.value = vol;
+          src.connect(flt); flt.connect(g); g.connect(sfxGain);
+          src.start(t);
+        } catch(e){}
       }
       function scheduleBgm(){
         if (!ctx || !bgmOn) return;
@@ -3501,7 +3514,14 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
         var lean = clamp(s.vx * 0.03, -16, 16);
         s.rot += (s.baseRot + sway + lean - s.rot) * Math.min(1, dt * 7);
         s.scale += ((s.drag ? 1.07 : 1) - s.scale) * Math.min(1, dt * 10);
-        s.el.style.transform = 'translate(' + s.x.toFixed(1) + 'px,' + s.y.toFixed(1) + 'px) rotate(' + s.rot.toFixed(2) + 'deg) scale(' + s.scale.toFixed(3) + ')';
+        /* write the -webkit- alias too: legacy Android webview kernels
+           (old WeChat X5, UC) only honour -webkit-transform, and there
+           setting style.transform alone leaves every card frozen at
+           its CSS spot — the whole home screen reads as one still
+           frame. Modern engines just take the standard property. */
+        var tr = 'translate(' + s.x.toFixed(1) + 'px,' + s.y.toFixed(1) + 'px) rotate(' + s.rot.toFixed(2) + 'deg) scale(' + s.scale.toFixed(3) + ')';
+        s.el.style.transform = tr;
+        s.el.style.webkitTransform = tr;
       }
       function spawnTrail(s, dt){
         if (reduced || !ctx || !sprite) return;
@@ -3590,34 +3610,66 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
             s.rot = s.baseRot;
             cards.push(s);
             el.addEventListener('dragstart', function(e){ e.preventDefault(); });
-            el.addEventListener('pointerdown', function(e){
-              if (!running) return;
-              s.drag = true; s.pid = e.pointerId;
-              s.tx = s.x; s.ty = s.y; s.lx = e.clientX; s.ly = e.clientY;
+            /* one drag engine, two input dialects. Pointer Events are
+               the primary path; kernels WITHOUT them (old WeChat X5,
+               UC Browser, older OEM webviews — still common on Android)
+               never fire pointerdown at all, which left the cards
+               undraggable there, so those get the classic Touch Events
+               path driving the same start/move/end. Either way the
+               physics, halo and trail above behave identically. */
+            function startDrag(x, y){
+              if (!running) return false;
+              s.drag = true;
+              s.tx = s.x; s.ty = s.y; s.lx = x; s.ly = y;
               s.pcx = null; /* fresh trail segment starting at this grab */
               cacheMatrix();
               el.classList.add('drag');
-              try { el.setPointerCapture(e.pointerId); } catch (err){}
-              e.preventDefault();
-            });
-            el.addEventListener('pointermove', function(e){
-              if (!s.drag || e.pointerId !== s.pid) return;
-              var d = localDelta(e.clientX - s.lx, e.clientY - s.ly);
-              s.lx = e.clientX; s.ly = e.clientY;
+              return true;
+            }
+            function moveDrag(x, y){
+              if (!s.drag) return;
+              var d = localDelta(x - s.lx, y - s.ly);
+              s.lx = x; s.ly = y;
               s.tx = clamp(s.tx + d.x, s.minX, s.maxX);
               s.ty = clamp(s.ty + d.y, s.minY, s.maxY);
-            });
-            function endDrag(e){
+            }
+            function endDrag(){
               if (!s.drag) return;
-              if (e && e.pointerId !== undefined && e.pointerId !== s.pid) return;
               s.drag = false; s.pid = null;
               el.classList.remove('drag');
               var sp = Math.sqrt(s.vx * s.vx + s.vy * s.vy), cap = 1150;
               if (sp > cap){ s.vx *= cap / sp; s.vy *= cap / sp; }
             }
-            el.addEventListener('pointerup', endDrag);
-            el.addEventListener('pointercancel', endDrag);
-            el.addEventListener('lostpointercapture', endDrag);
+            if (window.PointerEvent){
+              el.addEventListener('pointerdown', function(e){
+                if (!startDrag(e.clientX, e.clientY)) return;
+                s.pid = e.pointerId;
+                try { el.setPointerCapture(e.pointerId); } catch (err){}
+                e.preventDefault();
+              });
+              el.addEventListener('pointermove', function(e){
+                if (!s.drag || e.pointerId !== s.pid) return;
+                moveDrag(e.clientX, e.clientY);
+              });
+              el.addEventListener('pointerup', function(e){ if (!e || e.pointerId === undefined || e.pointerId === s.pid) endDrag(); });
+              el.addEventListener('pointercancel', function(e){ if (!e || e.pointerId === undefined || e.pointerId === s.pid) endDrag(); });
+              el.addEventListener('lostpointercapture', function(e){ if (!e || e.pointerId === undefined || e.pointerId === s.pid) endDrag(); });
+            } else {
+              el.addEventListener('touchstart', function(e){
+                var t = e.touches && e.touches[0];
+                if (!t) return;
+                if (startDrag(t.clientX, t.clientY)) e.preventDefault();
+              });
+              el.addEventListener('touchmove', function(e){
+                if (!s.drag) return;
+                var t = e.touches && e.touches[0];
+                if (!t) return;
+                moveDrag(t.clientX, t.clientY);
+                e.preventDefault();
+              });
+              el.addEventListener('touchend', endDrag);
+              el.addEventListener('touchcancel', endDrag);
+            }
           })(els[i], i);
         }
         window.addEventListener('resize', measure);
@@ -3728,6 +3780,37 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
     document.getElementById('btnModeQuick').addEventListener('click', function(){ AudioSys.click(); startGame('quick'); });
     document.getElementById('btnHomeRules').addEventListener('click', function(){ AudioSys.click(); syncRuleNames(); document.getElementById('rulesOverlay').classList.add('show'); });
     document.getElementById('btnHomeSettings').addEventListener('click', function(){ AudioSys.click(); syncSettings(); document.getElementById('settingsOverlay').classList.add('show'); });
+    /* legacy Android touch kernels (no Pointer Events — old WeChat X5,
+       UC, older OEM webviews): the synthetic click a tap normally
+       produces is unreliable in some of them on fixed, transformed
+       layers like this home screen, which left all four home buttons
+       visibly tappable but dead. On those kernels only, the buttons
+       also fire on touchend when the finger lifts still inside the
+       button (same rule a real click follows); preventDefault keeps
+       the trailing synthetic click from firing the action a second
+       time. Engines with Pointer Events keep the plain click path
+       above, untouched. */
+    if (!window.PointerEvent){
+      var homeTapDefs = [
+        ['btnModeFull', function(){ AudioSys.click(); startGame('full'); }],
+        ['btnModeQuick', function(){ AudioSys.click(); startGame('quick'); }],
+        ['btnHomeRules', function(){ AudioSys.click(); syncRuleNames(); document.getElementById('rulesOverlay').classList.add('show'); }],
+        ['btnHomeSettings', function(){ AudioSys.click(); syncSettings(); document.getElementById('settingsOverlay').classList.add('show'); }]
+      ];
+      homeTapDefs.forEach(function(def){
+        var el = document.getElementById(def[0]);
+        if (!el) return;
+        var fn = def[1];
+        el.addEventListener('touchend', function(e){
+          var t = e.changedTouches && e.changedTouches[0];
+          if (!t) return;
+          var r = el.getBoundingClientRect();
+          if (t.clientX < r.left || t.clientX > r.right || t.clientY < r.top || t.clientY > r.bottom) return;
+          e.preventDefault();
+          fn();
+        });
+      });
+    }
     document.getElementById('btnGameSettings').addEventListener('click', function(){ AudioSys.click(); syncSettings(); document.getElementById('settingsOverlay').classList.add('show'); });
     document.getElementById('setBgmBtn').addEventListener('click', function(){ AudioSys.click(); AudioSys.toggleBgm(); syncSettings(); });
     document.getElementById('setSfxBtn').addEventListener('click', function(){ AudioSys.toggleSfx(); syncSettings(); });
