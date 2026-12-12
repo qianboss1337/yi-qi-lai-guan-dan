@@ -57,7 +57,10 @@ struct TableView: View {
 
             ZStack {
                 background
-                    .onTapGesture { vm.clearSelection() }
+                    .onTapGesture {
+                        if vm.noBeat { vm.noBeatPassNow() }
+                        else { vm.clearSelection() }
+                    }
 
                 // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘。
                 // v2.0.33 Hayden 再次强调继续往左移：级牌框与
@@ -176,6 +179,7 @@ struct TableView: View {
                         hintEnabled: showAction,
                         passEnabled: canPass,
                         playEnabled: showAction && vm.canPlaySelected,
+                        noBeatOnly: vm.noBeat,
                         onHint: { vm.hint() },
                         onPass: { vm.pass() },
                         onPlay: { vm.playSelected() })
@@ -186,6 +190,24 @@ struct TableView: View {
                                    value: showAction)
                         .zIndex(70)
 
+                    // 无牌可管提示（v2.0.34 按天天爱掼蛋截图定版）：
+                    // 无弹窗卡片，手牌上方中央透明金色描边大字；
+                    // 点击空白处立即过牌（透明层在底栏/操作组/
+                    // 顶部按钮之下，不挡托管、设置与「不出」按钮），
+                    // 不点则 15 秒回合倒计时走完自动不出。
+                    if vm.noBeat && showAction {
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .frame(width: w, height: h)
+                            .position(x: w / 2, y: h / 2)
+                            .onTapGesture { vm.noBeatPassNow() }
+                            .zIndex(58)
+                        noBeatHintText
+                            .position(x: w / 2, y: handTop + 2)
+                            .zIndex(75)
+                            .transition(.opacity
+                                .combined(with: .scale(scale: 0.92)))
+                    }
                 }
 
                 if let fx = vm.comboFx {
@@ -301,6 +323,31 @@ struct TableView: View {
         // 牌桌背景（v2.0.26）：设置中可切换 8 张生成图 + 经典深蓝，
         // 默认方桌1深蓝金边；图片铺满全屏并叠轻微暗角保对比度。
         TableBackgroundView(optionID: settings.tableBg)
+    }
+
+    /// 无牌可管金字提示（透明无卡片背景，文字投影描边）。
+    private var noBeatHintText: some View {
+        VStack(spacing: 2) {
+            Text("当前没有大过上家的牌")
+                .font(.system(size: 25, weight: .heavy,
+                              design: .rounded))
+                .foregroundStyle(Theme.goldGradient)
+            Text("（点击空白处过牌）")
+                .font(.system(size: 16, weight: .bold,
+                              design: .rounded))
+                .foregroundStyle(Theme.goldLight)
+        }
+        .shadow(color: Color(red: 0.45, green: 0.22, blue: 0.0),
+                radius: 0, x: 1.6, y: 1.6)
+        .shadow(color: Color(red: 0.45, green: 0.22, blue: 0.0),
+                radius: 0, x: -1.6, y: 1.6)
+        .shadow(color: Color(red: 0.45, green: 0.22, blue: 0.0),
+                radius: 0, x: 1.6, y: -1.6)
+        .shadow(color: Color(red: 0.45, green: 0.22, blue: 0.0),
+                radius: 0, x: -1.6, y: -1.6)
+        .shadow(color: .black.opacity(0.65), radius: 6, y: 3)
+        .allowsHitTesting(false)
+        .animation(.easeOut(duration: 0.25), value: vm.noBeat)
     }
 
     private func levelText(idx: Int) -> String {
@@ -697,10 +744,14 @@ struct TableView: View {
                     normalHand(width: width, cardW: cardW, handH: handH)
                 }
             }
-            .saturation(vm.trustee ? 0.22 : 1.0)
-            .brightness(vm.trustee ? -0.20 : 0)
-            .contrast(vm.trustee ? 0.92 : 1.0)
+            // 托管或无牌可管阶段手牌发暗变灰（v2.0.34 Hayden
+            // 追加：显示「当前没有大过上家的牌」期间同托管效果，
+            // 过牌后 noBeat 清除自动恢复正常）
+            .saturation(vm.trustee || vm.noBeat ? 0.22 : 1.0)
+            .brightness(vm.trustee || vm.noBeat ? -0.20 : 0)
+            .contrast(vm.trustee || vm.noBeat ? 0.92 : 1.0)
             .animation(.easeInOut(duration: 0.3), value: vm.trustee)
+            .animation(.easeInOut(duration: 0.3), value: vm.noBeat)
 
             if vm.trustee {
                 // 压暗层 + 点击取消：覆盖整个手牌区，托管时
@@ -1539,6 +1590,7 @@ private struct ActionClusterView: View, Equatable {
             && lhs.hintEnabled == rhs.hintEnabled
             && lhs.passEnabled == rhs.passEnabled
             && lhs.playEnabled == rhs.playEnabled
+            && lhs.noBeatOnly == rhs.noBeatOnly
     }
 
     var pos: CGPoint
@@ -1547,23 +1599,38 @@ private struct ActionClusterView: View, Equatable {
     var hintEnabled: Bool
     var passEnabled: Bool
     var playEnabled: Bool
+    var noBeatOnly: Bool = false
     var onHint: () -> Void
     var onPass: () -> Void
     var onPlay: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            actionButton("不出", prominent: false,
-                         enabled: passEnabled) { onPass() }
-            ClockRingView(countdown: countdown, scaleFactor: 1)
-                .frame(width: 52, height: 52)
-            actionButton("提示", prominent: false,
-                         enabled: hintEnabled) { onHint() }
-            actionButton("出牌", prominent: true,
-                         enabled: playEnabled) { onPlay() }
+        Group {
+            if noBeatOnly {
+                // 无牌可管（v2.0.34 截图样式）：中央只显示
+                // 回合倒计时闹钟 + 黄色「不出」按钮，提示/出牌隐藏
+                HStack(spacing: 12) {
+                    ClockRingView(countdown: countdown, scaleFactor: 1)
+                        .frame(width: 52, height: 52)
+                    actionButton("不出", prominent: true,
+                                 enabled: passEnabled) { onPass() }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    actionButton("不出", prominent: false,
+                                 enabled: passEnabled) { onPass() }
+                    ClockRingView(countdown: countdown, scaleFactor: 1)
+                        .frame(width: 52, height: 52)
+                    actionButton("提示", prominent: false,
+                                 enabled: hintEnabled) { onHint() }
+                    actionButton("出牌", prominent: true,
+                                 enabled: playEnabled) { onPlay() }
+                }
+            }
         }
         .scaleEffect(scaleFactor)
         .position(pos)
+        .animation(.easeInOut(duration: 0.25), value: noBeatOnly)
     }
 
     private func actionButton(_ title: String, prominent: Bool,

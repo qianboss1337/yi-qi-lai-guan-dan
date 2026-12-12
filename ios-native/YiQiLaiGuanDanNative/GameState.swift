@@ -142,6 +142,11 @@ final class GameViewModel: ObservableObject {
     @Published var finished: [Int] = []                 // 已走完座位顺序
     @Published var countdown: Int = 15                  // 当前回合剩余秒，15 起
     @Published var trustee: Bool = false                // 托管
+    /// 无牌可管提示（v2.0.34，Hayden 按天天爱掼蛋截图定版）：
+    /// 己方跟牌回合含炸弹在内没有任何牌能大过上家时显示
+    /// 透明金字提示，中央只留回合倒计时+「不出」；点击空白
+    /// 立即过牌，不点则 15 秒回合倒计时走完自动不出。
+    @Published var noBeat: Bool = false
     @Published var aiThinkingSeat: Int = -1             // AI 真实思考中的座位（-1=无，头像旁小点动画）
     @Published var tributeNote: String = ""
     @Published var settlementTitle: String = ""
@@ -599,9 +604,40 @@ final class GameViewModel: ObservableObject {
         countdown = 15
         armCountdown()
         aiThinkingSeat = -1
+        stopNoBeat()
         if seat != 0 || trustee {
             scheduleAI(seat: seat)
+        } else {
+            checkNoBeat()
         }
+    }
+
+    /// 无牌可管检测（v2.0.34 按截图定版）：己方跟牌回合、
+    /// 场上有牌且含炸弹在内没有任何组合能大过时，显示
+    /// 「当前没有大过上家的牌（点击空白处过牌）」透明金字
+    /// 提示；有炸弹可管时不触发（玩家可选择炸或不出）。
+    /// 不再用旧 3 秒弹窗倒计时，沿用 15 秒回合倒计时，
+    /// 走完由 onCountdownTimeout 自动不出。
+    private func checkNoBeat() {
+        guard phase == .playing, currentSeat == 0, !trustee,
+              let last = lastPlay, last.seat != 0,
+              let lastCombo = last.combo else { return }
+        guard AI.hint(hand: hands[0], last: lastCombo,
+                      level: roundLevel).isEmpty else { return }
+        selected = []
+        noBeat = true
+    }
+
+    private func stopNoBeat() {
+        noBeat = false
+    }
+
+    /// 点击空白处立即过牌。
+    func noBeatPassNow() {
+        guard noBeat, isPlayerTurn, !trustee else { return }
+        stopNoBeat()
+        selected = []
+        doPass(seat: 0)
     }
 
     private func armCountdown() {
@@ -1378,6 +1414,7 @@ final class GameViewModel: ObservableObject {
 
     func setTrustee(_ on: Bool) {
         trustee = on
+        if on { stopNoBeat() }
         SoundManager.shared.click()
         if on {
             message = "已开启托管，AI 替你出牌 · 点任意手牌或再点托管取消"
@@ -1391,6 +1428,7 @@ final class GameViewModel: ObservableObject {
                 if isPlayerTurn {
                     countdown = 15
                     armCountdown()
+                    checkNoBeat()
                 }
             }
             message = "已取消托管，恢复手动出牌"
