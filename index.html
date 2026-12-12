@@ -695,6 +695,7 @@
       .mode-btn.navy::after{ animation-delay:1.95s; }
       @keyframes btnShine{ 0%,55%{ left:-48%; } 88%,100%{ left:135%; } }
       .mode-btn:active{ transform:translateY(2px) scale(.98); }
+      .home-version{ position:absolute; right:1.35rem; bottom:calc(1.05rem + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px))); z-index:3; font-size:.72rem; font-weight:700; letter-spacing:.12em; color:rgba(255,233,168,.58); text-shadow:0 1px 3px rgba(0,0,0,.6); pointer-events:none; font-variant-numeric:tabular-nums; }
       .home-minor{ display:flex; gap:.75rem; margin-top:1.15rem; }
       .minor-btn{ min-width:6.6rem; min-height:2.9rem; padding:.55rem 1.4rem; border-radius:999px; background:rgba(10,24,52,.62); color:#ffe9a8; border:1.5px solid rgba(216,178,74,.7); font-size:1rem; font-weight:800; letter-spacing:.24em; padding-left:calc(1.4rem + .24em); cursor:pointer; font-family:inherit; }
       .minor-btn:active{ transform:translateY(2px); background:rgba(216,178,74,.28); }
@@ -921,6 +922,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
+      <div class="home-version" aria-label="游戏版本 v1.0.0">v1.0.0</div>
     </div>
 
     <!-- rotate gate: forced landscape. Shown by the CSS orientation
