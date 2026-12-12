@@ -1,4 +1,4 @@
-# 一起来掼蛋 · 全原生 iOS 版（v2.0.17）
+# 一起来掼蛋 · 全原生 iOS 版（v2.0.18）
 
 「一起来掼蛋」的全原生 SwiftUI 版：游戏逻辑与界面全部用 Swift 重写，不再内嵌网页。
 
@@ -7,7 +7,7 @@
 | | 旧壳版 `ios/` | 原生版 `ios-native/`（本目录） |
 |---|---|---|
 | 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
-| 版本 | v1.3.8 | v2.0.17 |
+| 版本 | v1.3.8 | v2.0.18 |
 | Bundle ID | `com.qianboss1337.yiqilaiguandan` | `com.qianboss1337.yiqilaiguandan.native` |
 | 桌面名称 | 一起来掼蛋 | 一起来掼蛋·原生 |
 | 液态玻璃 | 设置页原生玻璃面板，其余为网页效果 | 系统原生 Liquid Glass（iOS 26 SDK 编译） |
@@ -79,6 +79,19 @@ UIKit/Core Animation：每张飞牌一个 CALayer、牌面预渲染图片缓存�
   回前台恢复。
 - SwiftUI 生命周期，无 storyboard（`UILaunchStoryboardName` 为空字符串，
   沿用旧壳版已验证写法）。
+
+## v2.0.18 优化
+
+- 倒计时圆环重新锚定：贴当前玩家徽章内侧空位（对家在徽章
+  左侧同一行、左右家在徽章内侧同一行、自己在徽章右侧同一行），
+  不再压头像徽章和打出的牌；气泡、首出标记、中央消息气泡、
+  自己出牌区同步避让，互不重叠。
+- 操作按钮排拖动手柄加「拖动」文字与方向图标，一眼看懂。
+- 拖动卡顿闪烁修复：按钮排拆为独立视图，拖动只更新自身
+  offset 变换、松手才保存位置，不再触发整桌/手牌重建；
+  滑动选牌手势状态移出 @State，牌面 equatable 跳过未变化
+  重建；首页漂浮牌同样 equatable + 120Hz TimelineView +
+  拖动放大动画平滑过渡。
 
 ## v2.0.17 优化
 

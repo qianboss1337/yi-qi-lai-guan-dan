@@ -9,17 +9,11 @@ struct TableView: View {
     var onRules: () -> Void
     var onSettings: () -> Void
 
-    // 操作按钮排拖动位置（记住）
-    @AppStorage("actionBarOffsetX") private var actionOffsetX: Double = 0
-    @AppStorage("actionBarOffsetY") private var actionOffsetY: Double = 0
-    @State private var actionDrag: CGSize = .zero
-
-    // 滑动选牌：本次手势已划过的牌，避免重复切换
-    @State private var dragVisited: Set<Int> = []
-    @State private var groupedDragVisited: Set<Int> = []
-    @State private var groupedDragStart: Date? = nil
-    @State private var groupedDragStartCol: Int = -1
-    @State private var groupedDragMoved: Bool = false
+    // 滑动选牌手势状态放在无 @Published 的引用对象里（v2.0.18）：
+    // 以前是 @State，每划过一张牌就触发整桌重建，是滑动选牌
+    // 卡顿闪烁的来源之一；现在改它不触发任何视图更新，
+    // 只有选牌结果（vm.selected）变化才更新，且牌面已 equatable。
+    @StateObject private var handDrag = HandDragTracker()
 
     // 手牌/操作区延后构建（v2.0.13）：发牌开始帧只建牌桌壳子+
     // 发牌层，27 张带阴影手牌和整组按钮在发牌中段（0.7 秒后，
@@ -52,13 +46,6 @@ struct TableView: View {
             let actionDefault = CGPoint(x: w - margin - actionHalfW,
                                         y: landscape ? handTop - 52
                                                      : handTop - 152)
-            let actionPos = CGPoint(
-                x: min(max(actionDefault.x + CGFloat(actionOffsetX) + actionDrag.width,
-                           margin + actionHalfW),
-                       w - margin - actionHalfW),
-                y: min(max(actionDefault.y + CGFloat(actionOffsetY) + actionDrag.height,
-                           96),
-                       handTop - 42))
 
             ZStack {
                 background
@@ -80,19 +67,24 @@ struct TableView: View {
                 // 气泡与各座位最近出牌：发牌期间整组不进视图树，
                 // 徽章计数低频更新触发重排时牌桌足够轻（v2.0.8 防掉帧）
                 if vm.phase != .dealing {
-                    bubbleView(seat: 2).position(x: w / 2 + 158, y: 34)
-                    bubbleView(seat: 1).position(x: margin + 138, y: h * 0.34 - 42)
-                    bubbleView(seat: 3).position(x: w - margin - 138, y: h * 0.34 - 42)
-                    bubbleView(seat: 0).position(x: margin + 218, y: handTop - 34)
+                    // 气泡锚点（v2.0.18 避让）：对家气泡移到徽章右下
+                    // 空位，不再压右上角按钮排；自己气泡右移给倒计时
+                    // 圆环让位；左右家气泡在徽章上方、倒计时上方。
+                    bubbleView(seat: 2).position(x: w / 2 + 122, y: 84)
+                    bubbleView(seat: 1).position(x: margin + 140, y: h * 0.34 - 44)
+                    bubbleView(seat: 3).position(x: w - margin - 140, y: h * 0.34 - 44)
+                    bubbleView(seat: 0).position(x: margin + 242, y: handTop - 34)
 
                     playedZone(seat: 2).position(x: w / 2, y: h * 0.31)
-                    playedZone(seat: 1).position(x: w * 0.27, y: h * 0.38)
-                    playedZone(seat: 3).position(x: w * 0.73, y: h * 0.38)
-                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 66)
+                    playedZone(seat: 1).position(x: w * 0.29, y: h * 0.38)
+                    playedZone(seat: 3).position(x: w * 0.71, y: h * 0.38)
+                    // 自己出牌区下移（v2.0.18）：与中央消息气泡拉开，
+                    // 不再被提示气泡压住牌面/「不出」胶囊
+                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 50)
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
-                    messagePill.position(x: w / 2 + 30, y: h * 0.44)
+                    messagePill.position(x: w / 2, y: h * 0.42)
                 }
 
                 if vm.phase == .playing {
@@ -110,11 +102,22 @@ struct TableView: View {
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
 
-                    actionCluster(defaultPos: actionDefault,
-                                  minX: margin + actionHalfW,
-                                  maxX: w - margin - actionHalfW,
-                                  minY: 96, maxY: handTop - 42)
-                        .position(actionPos)
+                    // 按钮排是独立视图（v2.0.18）：拖动状态只在它
+                    // 内部，拖动只更新它自己的 offset 变换，不再
+                    // 触发整桌/手牌重建（卡顿闪烁根源）。
+                    ActionClusterView(
+                        defaultPos: actionDefault,
+                        minX: margin + actionHalfW,
+                        maxX: w - margin - actionHalfW,
+                        minY: 96, maxY: handTop - 42,
+                        scaleFactor: scaleFactor,
+                        hintEnabled: vm.isPlayerTurn && !vm.trustee,
+                        passEnabled: canPass,
+                        playEnabled: vm.isPlayerTurn && !vm.trustee
+                            && vm.canPlaySelected,
+                        onHint: { vm.hint() },
+                        onPass: { vm.pass() },
+                        onPlay: { vm.playSelected() })
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
 
@@ -299,7 +302,7 @@ struct TableView: View {
             .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.55), lineWidth: 1))
             .lineLimit(2)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: 420)
+            .frame(maxWidth: 340)
             .allowsHitTesting(false)
     }
 
@@ -401,15 +404,19 @@ struct TableView: View {
         }
     }
 
-    /// 倒计时闹钟在当前玩家面前居中（照网页版规格，四人统一大小）：
-    /// 对家在徽章下方居中，左右家在徽章与出牌区之间，
-    /// 自己在手牌上方正中；均不压徽章/手牌/按钮、不进灵动岛区域。
+    /// 倒计时圆环锚点（v2.0.18 按截图重新锚定，四人统一大小）：
+    /// 以前对家圆环在徽章正下方、自己圆环在中央出牌区，
+    /// 两处都压徽章/打出的牌。现在统一贴在当前玩家徽章的
+    /// 内侧空位：对家在徽章左侧同一行，左右家在徽章内侧
+    /// 同一行（气泡在上方、出牌区再往内），自己在徽章右侧
+    /// 同一行（气泡已右移让位）。四处都不压头像徽章、打出
+    /// 的牌、消息气泡、首出标记和按钮。
     private func clockPosition(w: CGFloat, h: CGFloat, handTop: CGFloat) -> CGPoint {
         switch vm.currentSeat {
-        case 1: return CGPoint(x: 146, y: h * 0.35)
-        case 2: return CGPoint(x: w / 2, y: 80)
-        case 3: return CGPoint(x: w - 146, y: h * 0.35)
-        default: return CGPoint(x: w / 2, y: handTop - 30)
+        case 1: return CGPoint(x: 158, y: h * 0.34 + 4)
+        case 2: return CGPoint(x: w / 2 - 94, y: 34)
+        case 3: return CGPoint(x: w - 158, y: h * 0.34 + 4)
+        default: return CGPoint(x: 158, y: handTop - 34)
         }
     }
 
@@ -510,6 +517,7 @@ struct TableView: View {
             ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
                 CardView(card: card, width: cardW,
                          selected: highlight, levelRank: vm.roundLevel)
+                    .equatable()
                     .offset(x: CGFloat(index) * step - (totalW - cardW) / 2)
             }
         }
@@ -520,10 +528,10 @@ struct TableView: View {
     private func fxOrigin(seat: Int, w: CGFloat, h: CGFloat,
                           handTop: CGFloat) -> CGPoint {
         switch seat {
-        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
+        case 1: return CGPoint(x: w * 0.29, y: h * 0.38)
         case 2: return CGPoint(x: w / 2, y: h * 0.31)
-        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
+        case 3: return CGPoint(x: w * 0.71, y: h * 0.38)
+        default: return CGPoint(x: w / 2 + 16, y: handTop - 50)
         }
     }
 
@@ -533,60 +541,6 @@ struct TableView: View {
         guard vm.isPlayerTurn, !vm.trustee else { return false }
         guard let last = vm.lastPlay else { return false }
         return last.seat != 0
-    }
-
-    private func actionCluster(defaultPos: CGPoint,
-                               minX: CGFloat, maxX: CGFloat,
-                               minY: CGFloat, maxY: CGFloat) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: "line.3.horizontal")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Theme.goldLight.opacity(0.85))
-                .padding(.horizontal, 22)
-                .padding(.vertical, 5)
-                .background(Color.black.opacity(0.35), in: Capsule())
-                .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.5), lineWidth: 1))
-                .gesture(
-                    DragGesture()
-                        .onChanged { value in actionDrag = value.translation }
-                        .onEnded { value in
-                            // 存入前先钳制到安全区内，避免拖出屏幕后回不来
-                            let targetX = defaultPos.x + CGFloat(actionOffsetX)
-                                + value.translation.width
-                            let targetY = defaultPos.y + CGFloat(actionOffsetY)
-                                + value.translation.height
-                            actionOffsetX = Double(min(max(targetX, minX), maxX)
-                                                   - defaultPos.x)
-                            actionOffsetY = Double(min(max(targetY, minY), maxY)
-                                                   - defaultPos.y)
-                            actionDrag = .zero
-                        })
-            HStack(spacing: 10) {
-                actionButton("提示", prominent: false,
-                             enabled: vm.isPlayerTurn && !vm.trustee) { vm.hint() }
-                actionButton("不出", prominent: false, enabled: canPass) { vm.pass() }
-                actionButton("出牌", prominent: true,
-                             enabled: vm.isPlayerTurn && !vm.trustee
-                                 && vm.canPlaySelected) { vm.playSelected() }
-            }
-        }
-        .scaleEffect(scaleFactor)
-    }
-
-    private func actionButton(_ title: String, prominent: Bool, enabled: Bool,
-                              action: @escaping () -> Void) -> some View {
-        Button {
-            SoundManager.shared.haptic()
-            action()
-        } label: {
-            Text(title)
-                .font(.system(size: 19, weight: .black, design: .rounded))
-                .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-        }
-        .buttonStyle(NavyGoldButtonStyle(prominent: prominent))
-        .disabled(!enabled)
-        .opacity(enabled ? 1.0 : 0.42)
     }
 
     private var bottomControls: some View {
@@ -669,6 +623,7 @@ struct TableView: View {
                 let isSel = vm.selected.contains(card.id)
                 CardView(card: card, width: cardW, selected: isSel,
                          levelRank: vm.roundLevel)
+                    .equatable()
                     .position(x: startX + CGFloat(index) * step + cardW / 2,
                               y: handH - 6 - cardW * 0.71 - (isSel ? 12 : 0))
                     .animation(.easeOut(duration: 0.14), value: isSel)
@@ -686,13 +641,13 @@ struct TableView: View {
                     let raw = step > 0 ? Int((x - startX) / step) : 0
                     let index = min(max(raw, 0), n - 1)
                     let card = hand[index]
-                    if !dragVisited.contains(card.id) {
-                        dragVisited.insert(card.id)
+                    if !handDrag.visited.contains(card.id) {
+                        handDrag.visited.insert(card.id)
                         vm.toggleSelect(card)
                         SoundManager.shared.click()
                     }
                 }
-                .onEnded { _ in dragVisited.removeAll() })
+                .onEnded { _ in handDrag.visited.removeAll() })
     }
 
     /// 一键理分组显示（v2.0.9）：按 AI.groupHand 的牌型组合分列，
@@ -752,6 +707,7 @@ struct TableView: View {
                     let isSel = vm.selected.contains(card.id)
                     CardView(card: card, width: cardW, selected: isSel,
                              levelRank: vm.roundLevel)
+                        .equatable()
                         .position(x: gx + CGFloat(row) * inStep + cardW / 2,
                                   y: baseY - (isSel ? 12 : 0))
                         .zIndex(Double(colIndex * 16 + row))
@@ -777,44 +733,44 @@ struct TableView: View {
                     let col = columnIndex(at: value.location.x,
                                           groupX: groupX,
                                           groupWidths: groupWidths)
-                    if groupedDragStart == nil {
-                        groupedDragStart = Date()
-                        groupedDragStartCol = col
-                        groupedDragMoved = false
-                        groupedDragVisited = []
+                    if handDrag.groupedStart == nil {
+                        handDrag.groupedStart = Date()
+                        handDrag.groupedStartCol = col
+                        handDrag.groupedMoved = false
+                        handDrag.groupedVisited = []
                     }
                     guard col >= 0 else { return }
-                    if col != groupedDragStartCol {
-                        groupedDragMoved = true
+                    if col != handDrag.groupedStartCol {
+                        handDrag.groupedMoved = true
                     }
                     // 滑动进入新列：整组选中（第一列等松手判定
                     // 短按整组 / 长按单张，避免误选）
-                    if groupedDragMoved && !groupedDragVisited.contains(col) {
-                        if groupedDragVisited.isEmpty
-                            && groupedDragStartCol >= 0 {
-                            vm.toggleSelectGroup(groups[groupedDragStartCol])
-                            groupedDragVisited.insert(groupedDragStartCol)
+                    if handDrag.groupedMoved && !handDrag.groupedVisited.contains(col) {
+                        if handDrag.groupedVisited.isEmpty
+                            && handDrag.groupedStartCol >= 0 {
+                            vm.toggleSelectGroup(groups[handDrag.groupedStartCol])
+                            handDrag.groupedVisited.insert(handDrag.groupedStartCol)
                         }
-                        groupedDragVisited.insert(col)
+                        handDrag.groupedVisited.insert(col)
                         vm.toggleSelectGroup(groups[col])
                     }
                 }
                 .onEnded { value in
                     defer {
-                        groupedDragStart = nil
-                        groupedDragStartCol = -1
-                        groupedDragMoved = false
-                        groupedDragVisited = []
+                        handDrag.groupedStart = nil
+                        handDrag.groupedStartCol = -1
+                        handDrag.groupedMoved = false
+                        handDrag.groupedVisited = []
                     }
-                    guard !vm.trustee, !groupedDragMoved,
-                          groupedDragStartCol >= 0,
-                          groupedDragStartCol < groups.count else { return }
-                    let duration = groupedDragStart
+                    guard !vm.trustee, !handDrag.groupedMoved,
+                          handDrag.groupedStartCol >= 0,
+                          handDrag.groupedStartCol < groups.count else { return }
+                    let duration = handDrag.groupedStart
                         .map { Date().timeIntervalSince($0) } ?? 0
-                    let group = groups[groupedDragStartCol]
+                    let group = groups[handDrag.groupedStartCol]
                     if duration >= 0.4 {
                         // 长按：选单张（按落点在组内的错开位置定位）
-                        let gx = groupX[groupedDragStartCol]
+                        let gx = groupX[handDrag.groupedStartCol]
                         let raw = inStep > 0
                             ? Int((value.location.x - gx) / inStep) : 0
                         let row = min(max(raw, 0), group.count - 1)
@@ -869,11 +825,15 @@ struct TableView: View {
         // 锚定首出玩家面前的空位（v2.0.15 按截图调整）：不与花色/
         // 托管按钮、消息气泡、倒计时、徽章重叠。玩家首出时放在
         // 自己徽章右侧、手牌上方中央偏左的空位。
+        // v2.0.18 避让倒计时新锚点与气泡：左右家标记移到各自
+        // 出牌区上方空位，对家在徽章左下（气泡在右下、倒计时
+        // 在徽章左侧同一行），自己在中央偏左空位（倒计时在
+        // 徽章右侧、气泡再往右），互不重叠。
         switch seat {
-        case 1: return CGPoint(x: w * 0.38, y: h * 0.38 + 70)
-        case 2: return CGPoint(x: w / 2 + 132, y: 82)
-        case 3: return CGPoint(x: w * 0.62, y: h * 0.38 + 70)
-        default: return CGPoint(x: 196, y: handTop - 34)
+        case 1: return CGPoint(x: w * 0.29, y: h * 0.38 - 64)
+        case 2: return CGPoint(x: w / 2 - 122, y: 84)
+        case 3: return CGPoint(x: w * 0.71, y: h * 0.38 - 64)
+        default: return CGPoint(x: w / 2 - 40, y: handTop - 34)
         }
     }
 
@@ -1020,5 +980,119 @@ private struct DealtCountLabel: View {
         Text("剩 \(count) 张")
             .font(.system(size: 11.5, weight: .semibold))
             .foregroundStyle(Theme.cream.opacity(0.75))
+    }
+}
+
+/// 滑动选牌手势状态（v2.0.18）：无 @Published 属性的引用对象，
+/// 拖动中改它不触发视图更新，避免每划过一张牌整桌重建闪烁。
+private final class HandDragTracker: ObservableObject {
+    var visited: Set<Int> = []
+    var groupedVisited: Set<Int> = []
+    var groupedStart: Date? = nil
+    var groupedStartCol: Int = -1
+    var groupedMoved: Bool = false
+}
+
+/// 操作按钮排（提示/不出/出牌 + 拖动手柄），独立视图（v2.0.18）：
+/// 拖动状态与记住的位置都在本视图内部，拖动时只更新本视图的
+/// offset 变换，整桌与手牌不重建；松手才写 UserDefaults 保存。
+/// 手柄带「拖动」文字，一眼看懂是拖动按钮排用的。
+private struct ActionClusterView: View {
+    var defaultPos: CGPoint
+    var minX: CGFloat
+    var maxX: CGFloat
+    var minY: CGFloat
+    var maxY: CGFloat
+    var scaleFactor: CGFloat
+    var hintEnabled: Bool
+    var passEnabled: Bool
+    var playEnabled: Bool
+    var onHint: () -> Void
+    var onPass: () -> Void
+    var onPlay: () -> Void
+
+    @AppStorage("actionBarOffsetX") private var savedOffsetX: Double = 0
+    @AppStorage("actionBarOffsetY") private var savedOffsetY: Double = 0
+    @State private var drag: CGSize = .zero
+    @State private var isDragging = false
+
+    private var pos: CGPoint {
+        CGPoint(
+            x: min(max(defaultPos.x + CGFloat(savedOffsetX) + drag.width,
+                       minX), maxX),
+            y: min(max(defaultPos.y + CGFloat(savedOffsetY) + drag.height,
+                       minY), maxY))
+    }
+
+    var body: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.and.down.and.left.and.right")
+                    .font(.system(size: 11, weight: .bold))
+                Text("拖动")
+                    .font(.system(size: 12, weight: .bold))
+            }
+            .foregroundStyle(Theme.goldLight.opacity(isDragging ? 1 : 0.9))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 5)
+            .background(Color.black.opacity(isDragging ? 0.55 : 0.38),
+                        in: Capsule())
+            .overlay(Capsule().strokeBorder(
+                Theme.gold.opacity(isDragging ? 0.95 : 0.55), lineWidth: 1))
+            // 扩大触摸区，手柄小但好抓
+            .contentShape(Rectangle().inset(by: -8))
+            .gesture(
+                DragGesture(minimumDistance: 1)
+                    .onChanged { value in
+                        // 只改本地 drag：本视图 offset 变换跟手，
+                        // 不写 UserDefaults、不触发整桌重建
+                        if !isDragging { isDragging = true }
+                        drag = value.translation
+                    }
+                    .onEnded { value in
+                        // 松手才钳制并保存位置（写一次 UserDefaults）
+                        let targetX = defaultPos.x + CGFloat(savedOffsetX)
+                            + value.translation.width
+                        let targetY = defaultPos.y + CGFloat(savedOffsetY)
+                            + value.translation.height
+                        savedOffsetX = Double(min(max(targetX, minX), maxX)
+                                              - defaultPos.x)
+                        savedOffsetY = Double(min(max(targetY, minY), maxY)
+                                              - defaultPos.y)
+                        drag = .zero
+                        isDragging = false
+                    })
+            HStack(spacing: 10) {
+                actionButton("提示", prominent: false,
+                             enabled: hintEnabled) { onHint() }
+                actionButton("不出", prominent: false,
+                             enabled: passEnabled) { onPass() }
+                actionButton("出牌", prominent: true,
+                             enabled: playEnabled) { onPlay() }
+            }
+        }
+        .scaleEffect(scaleFactor)
+        // 拖动期间整排作为一个合成层平移，阴影不逐帧重算
+        .compositingGroup()
+        .position(pos)
+        // 拖动跟手不带隐式动画，避免滞后与闪烁
+        .transaction { $0.animation = nil }
+    }
+
+    private func actionButton(_ title: String, prominent: Bool,
+                              enabled: Bool,
+                              action: @escaping () -> Void) -> some View {
+        Button {
+            SoundManager.shared.haptic()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 19, weight: .black, design: .rounded))
+                .padding(.horizontal, 24)
+                .padding(.vertical, 12)
+        }
+        .buttonStyle(NavyGoldButtonStyle(prominent: prominent))
+        .disabled(!enabled)
+        .opacity(enabled ? 1.0 : 0.42)
     }
 }

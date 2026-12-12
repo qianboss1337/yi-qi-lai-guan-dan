@@ -37,7 +37,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.17")
+                        Text("v2.0.18")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)
@@ -207,7 +207,7 @@ private struct FloatingCardsView: View {
     private var cardWidth: CGFloat { min(64, max(42, size.width * 0.075)) }
 
     var body: some View {
-        TimelineView(.animation) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 120.0)) { timeline in
             ZStack {
                 ForEach(Array(specs.enumerated()), id: \.offset) { index, spec in
                     let pos = index < positions.count
@@ -220,8 +220,11 @@ private struct FloatingCardsView: View {
                                  isRed: spec.red, joker: spec.joker,
                                  width: cardWidth,
                                  selected: dragging == index)
+                        .equatable()
                         .rotationEffect(.degrees(rot))
                         .scaleEffect(dragging == index ? 1.14 : 1.0)
+                        .animation(.easeOut(duration: 0.16),
+                                   value: dragging == index)
                         .position(pos)
                         .zIndex(dragging == index ? 10 : Double(index))
                         .gesture(dragGesture(index: index))
@@ -278,7 +281,7 @@ private struct FloatingCardsView: View {
     // MARK: - 拖动
 
     private func dragGesture(index: Int) -> some Gesture {
-        DragGesture()
+        DragGesture(minimumDistance: 1)
             .onChanged { value in
                 ensureInitialized()
                 guard index < positions.count else { return }
