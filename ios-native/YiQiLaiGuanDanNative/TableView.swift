@@ -27,9 +27,8 @@ struct TableView: View {
     // 前早已就绪，结束帧仍只是改透明度无缝切换。
     @State private var extrasReady = false
 
-    // 炸弹特效动画
-    @State private var bombScale: CGFloat = 0.5
-    @State private var bombOpacity: Double = 0
+    // 炸弹震屏偏移（v2.0.15 牌型特效，Core Animation 层在 ComboFxView）
+    @State private var shakeOffset: CGFloat = 0
 
     private var scaleFactor: CGFloat { CGFloat(settings.scale) / 100.0 }
 
@@ -126,8 +125,14 @@ struct TableView: View {
                         .allowsHitTesting(vm.phase != .dealing)
                 }
 
-                if !vm.bombFx.isEmpty {
-                    bombFxView.position(x: w / 2, y: h * 0.38)
+                if let fx = vm.comboFx {
+                    ComboFxView(event: fx, w: w, h: h,
+                                origin: fxOrigin(seat: fx.seat, w: w, h: h,
+                                                 handTop: handTop))
+                        .frame(width: w, height: h)
+            .offset(x: shakeOffset)
+                        .position(x: w / 2, y: h / 2)
+                        .allowsHitTesting(false)
                 }
 
                 if vm.firstMarkSeat >= 0
@@ -164,17 +169,19 @@ struct TableView: View {
             // 动画会让结束帧整桌参与动画插值，加重切换 hitch；
             // 发牌层本身已是完整过渡，手牌/按钮直接显形即可。
         }
-        .onChange(of: vm.bombFx) { _, newValue in
-            guard !newValue.isEmpty else { return }
-            bombScale = 0.45
-            bombOpacity = 0
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) {
-                bombScale = 1.12
-                bombOpacity = 1
+        .onChange(of: vm.comboFx) { _, newValue in
+            // 炸弹/天王炸轻震屏，张数越大震幅越大；其余牌型不震
+            guard let fx = newValue,
+                  fx.kind == .bomb || fx.kind == .jokerBomb else { return }
+            let amp: CGFloat = fx.kind == .jokerBomb
+                ? 9 : min(8, 3 + CGFloat(fx.count) * 0.7)
+            shakeOffset = amp
+            withAnimation(.easeInOut(duration: 0.045)
+                            .repeatCount(7, autoreverses: true)) {
+                shakeOffset = -amp
             }
-            withAnimation(.easeOut(duration: 0.35).delay(0.85)) {
-                bombScale = 1.0
-                bombOpacity = 0
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+                withAnimation(.easeOut(duration: 0.08)) { shakeOffset = 0 }
             }
         }
         .onAppear { scheduleExtras() }
@@ -481,15 +488,15 @@ struct TableView: View {
         .frame(width: totalW, height: cardW * 1.42)
     }
 
-    private var bombFxView: some View {
-        Text(vm.bombFx)
-            .font(.system(size: 54, weight: .black, design: .rounded))
-            .foregroundStyle(Theme.goldGradient)
-            .shadow(color: Color.orange.opacity(0.9), radius: 18)
-            .shadow(color: .black.opacity(0.65), radius: 4, y: 3)
-            .scaleEffect(bombScale)
-            .opacity(bombOpacity)
-            .allowsHitTesting(false)
+    /// 特效粒子原点：出牌座位的出牌区中心。
+    private func fxOrigin(seat: Int, w: CGFloat, h: CGFloat,
+                          handTop: CGFloat) -> CGPoint {
+        switch seat {
+        case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
+        case 2: return CGPoint(x: w / 2, y: h * 0.31)
+        case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
+        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
+        }
     }
 
     // MARK: - 操作按钮

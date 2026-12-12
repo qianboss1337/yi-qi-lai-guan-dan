@@ -134,7 +134,8 @@ final class GameViewModel: ObservableObject {
     @Published var settlementTitle: String = ""
     @Published var settlementText: String = ""
     @Published var matchOver: Bool = false
-    @Published var bombFx: String = ""                  // 炸弹/同花顺等特效文字，空=无
+    @Published var comboFx: ComboFxEvent?              // 牌型特效事件（v2.0.15），nil=无
+    private var fxSeq: Int = 0
     @Published var bubble: [Int: String] = [:]          // 每座位气泡台词文字
     @Published var grouped: Bool = false                // 理牌分组模式开关
     @Published var groupedGroups: [[Card]] = []        // 一键理分组结果（缓存，显示层直接用）
@@ -296,7 +297,7 @@ final class GameViewModel: ObservableObject {
         dealCounter.counts = [0, 0, 0, 0]
         screen = .home
         selected = []
-        bombFx = ""
+        comboFx = nil
         bubble = [:]
         if mode == .quick && !settlementText.isEmpty {
             message = settlementText
@@ -343,6 +344,8 @@ final class GameViewModel: ObservableObject {
         for (i, c) in deck.enumerated() {
             newHands[i % 4].append(c)
         }
+        // 真随机洗牌发牌（Hayden 决定不用控牌/好牌倾斜）：
+        // deck.shuffle() 为系统 Fisher-Yates 均匀洗牌，轮流发牌。
         hands = newHands.map { Rules.sortedHand($0, level: roundLevel) }
         finished = []
         tablePlays = [:]
@@ -357,7 +360,7 @@ final class GameViewModel: ObservableObject {
         grouped = false
         groupedGroups = []
         alarmPlayedSeats = []
-        bombFx = ""
+        comboFx = nil
         bubble = [:]
         tributeNote = ""
         tributeEvents = []
@@ -720,11 +723,11 @@ final class GameViewModel: ObservableObject {
         if bombLike { bombCount += 1 }
 
         SoundManager.shared.playCardsSound()
-        if bombLike {
+        if info.type == .bomb || info.type == .jokerBomb {
             SoundManager.shared.bombSound()
             SoundManager.shared.haptic()
         }
-        showFx(info: info, cards: cards)
+        showFx(info: info, cards: cards, seat: seat)
 
         // 语音 + 气泡：接风前缀 / 压牌台词 / 本手牌型 / 余牌播报
         var bubbleText = playSpeechText(info: info, cards: cards)
@@ -968,23 +971,45 @@ final class GameViewModel: ObservableObject {
 
     // MARK: 特效 / 气泡 / 语音文本
 
-    private func showFx(info: Combo, cards: [Card]) {
-        let word: String?
+    /// 牌型特效触发（v2.0.15）：炸弹/天王炸/同花顺/顺子/钢板/
+    /// 三连对各有 distinct 的 Core Animation 特效（ComboFxView），
+    /// 玩家与 AI 出这些牌型都触发；单/对/三张/三带二不触发。
+    /// 特效约 1.15 秒，不挡出牌节奏；音效遵守设置开关。
+    private func showFx(info: Combo, cards: [Card], seat: Int) {
+        let kind: ComboFxKind
+        let word: String
         switch info.type {
-        case .bomb: word = playSpeechText(info: info, cards: cards).replacingOccurrences(of: "！", with: "")
-        case .sflush: word = "同花顺"
-        case .jokerBomb: word = "天王炸"
-        case .trioSeq: word = "钢板"
-        case .pairSeq: word = "连对"
-        case .straight: word = "顺子"
-        default: word = nil
+        case .bomb:
+            kind = .bomb
+            word = playSpeechText(info: info, cards: cards)
+                .replacingOccurrences(of: "！", with: "")
+        case .jokerBomb:
+            kind = .jokerBomb; word = "天王炸"
+        case .sflush:
+            kind = .sflush; word = "同花顺"
+            SoundManager.shared.sflushSound()
+        case .straight:
+            kind = .straight; word = "顺子"
+            SoundManager.shared.straightSound()
+        case .trioSeq:
+            kind = .trioSeq; word = "钢板"
+            SoundManager.shared.steelSound()
+        case .pairSeq:
+            kind = .pairSeq; word = "三连对"
+            SoundManager.shared.pairSeqSound()
+        default:
+            return
         }
-        guard let fx = word else { return }
-        bombFx = fx
+        let suitText = cards.first(where: { $0.suit >= 0 })?.suitText ?? ""
+        fxSeq += 1
+        let event = ComboFxEvent(id: fxSeq, kind: kind, text: word,
+                                 count: cards.count, suitText: suitText,
+                                 seat: seat)
+        comboFx = event
         let token = gameToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.25) { [weak self] in
             guard let self = self, self.gameToken == token else { return }
-            if self.bombFx == fx { self.bombFx = "" }
+            if self.comboFx?.id == event.id { self.comboFx = nil }
         }
     }
 

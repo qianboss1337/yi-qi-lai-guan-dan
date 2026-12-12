@@ -86,6 +86,39 @@ final class SoundManager: NSObject {
         haptic()
     }
 
+    /// 同花顺：金色琶音上行，华丽不震屏（v2.0.15 牌型特效音）。
+    func sflushSound() {
+        guard sfxOn else { return }
+        playTone(freqs: [(659.25, 0.10), (783.99, 0.10), (987.77, 0.10),
+                         (1318.5, 0.28)],
+                 volume: 0.30, wave: .sine)
+        playNoise(duration: 0.35, volume: 0.10, lowpass: 0.6)
+    }
+
+    /// 顺子：清风上行五音，轻量。
+    func straightSound() {
+        guard sfxOn else { return }
+        playTone(freqs: [(523.25, 0.07), (587.33, 0.07), (659.25, 0.07),
+                         (783.99, 0.07), (880.0, 0.16)],
+                 volume: 0.22, wave: .sine)
+    }
+
+    /// 钢板：金属铿锵（高频方波 + 敲击低音）。
+    func steelSound() {
+        guard sfxOn else { return }
+        playTone(freqs: [(1567.98, 0.16), (1174.66, 0.22)],
+                 volume: 0.26, wave: .squareSoft)
+        playTone(freqs: [(140, 0.18)], volume: 0.40, wave: .knock)
+    }
+
+    /// 三连对：三声节奏点亮。
+    func pairSeqSound() {
+        guard sfxOn else { return }
+        playTone(freqs: [(587.33, 0.10), (0, 0.05), (739.99, 0.10),
+                         (0, 0.05), (880.0, 0.20)],
+                 volume: 0.26, wave: .sine)
+    }
+
     func winSound() {
         guard sfxOn else { return }
         playTone(freqs: [(523.25, 0.14), (659.25, 0.14), (783.99, 0.14), (1046.5, 0.30)],
