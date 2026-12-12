@@ -105,7 +105,8 @@ private struct RotateHintView: View {
                 Image(systemName: "iphone.gen3")
                     .font(.system(size: 84, weight: .light))
                     .foregroundStyle(Theme.goldGradient)
-                    .rotationEffect(.degrees(tilted ? 90 : 0))
+                    // 往左旋转（逆时针，负角度）示意转横屏（Hayden 要求）
+                    .rotationEffect(.degrees(tilted ? -90 : 0))
                     .shadow(color: Theme.gold.opacity(0.45), radius: 14)
                 VStack(spacing: 8) {
                     Text("请旋转手机横屏游玩")
