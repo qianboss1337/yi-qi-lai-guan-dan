@@ -131,12 +131,12 @@ final class GameViewModel: ObservableObject {
     @Published var tablePlays: [Int: PlayRecord] = [:]  // 每座位最近一手（含不出），新一轮清空
     @Published var message: String = ""
     @Published var names: [String] = ["你", "大壮", "阿哲", "小花"]
-    /// AI 真人头像资源名（v2.0.29）：座位1/2 男声配男头像、
-    /// 座位3 女声配女头像，与名字同批随机分配（见
-    /// randomizeAINames）：同局不重复、完整对局整场不变、
-    /// 快速一局每局随机。自己座位0保持「你」金色徽章不用图。
+    /// 真人头像资源名（AI v2.0.29 / 己方 v2.0.30 Hayden
+    /// 确认）：座位0己方固定 AvatarSelf；座位1/2 男声配男
+    /// 头像、座位3 女声配女头像，与名字同批随机分配：
+    /// 同局不重复、完整对局整场不变、快速一局每局随机。
     @Published var avatarResources: [String] =
-        ["", "AvatarMale1", "AvatarMale2", "AvatarFemale1"]
+        ["AvatarSelf", "AvatarMale1", "AvatarMale2", "AvatarFemale1"]
     @Published var teamLevelIdx: [Int] = [0, 0]         // [我方, 对方] LEVELS 下标
     @Published var roundLevel: Int = 2
     @Published var finished: [Int] = []                 // 已走完座位顺序
@@ -336,7 +336,7 @@ final class GameViewModel: ObservableObject {
         let males = ["AvatarMale1", "AvatarMale2"].shuffled()
         let female = ["AvatarFemale1", "AvatarFemale2"]
             .randomElement() ?? "AvatarFemale1"
-        avatarResources = ["", males[0], males[1], female]
+        avatarResources = ["AvatarSelf", males[0], males[1], female]
     }
 
     /// 开局分帧（v2.0.13）：先让牌桌壳子（背景/徽章/按钮）单独

@@ -47,13 +47,15 @@ struct TableView: View {
             let bottomBarH: CGFloat = 46
             let handTop = h - 4 - bottomBarH - handH
 
-            // 操作按钮排默认位置与拖动钳制（始终留在安全区内）
-            let actionHalfW: CGFloat = 152 * scaleFactor
-            // 参考天天爱掼蛋比例（v2.0.27）：理牌后按钮排在
-            // 牌列上方右侧（默认位置上移），不被牌列挡；
-            // 用户拖动保存的位置仍优先（offset 叠加）。
+            // 操作组默认位置与拖动钳制（始终留在安全区内）。
+            // v2.0.30：己方倒计时与提示/不出/出牌统一成一个
+            // 操作组（倒计时在按钮排左侧同一行），按参考视频
+            // 在面前居中偏右；拖动手柄拖动时整组一起移动，
+            // 松手保存位置（UserDefaults 持久化），下一局/
+            // 重开/杀掉重启都恢复，默认位置仅首次使用。
+            let actionHalfW: CGFloat = 186 * scaleFactor
             let actionDefault = CGPoint(
-                x: w - margin - actionHalfW,
+                x: landscape ? w / 2 + 58 : w / 2,
                 y: landscape ? handTop - (vm.grouped ? 84 : 52)
                              : handTop - 152)
 
@@ -98,16 +100,18 @@ struct TableView: View {
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
-                    // 提示气泡避让（v2.0.27）：理牌后移到顶部中央
-                    // （对家徽章下方、出牌区上方），不压牌列；
-                    // 未理牌保持中央。图层在手牌之上。
+                    // 中央提示移左上（v2.0.30，Hayden 要求）：
+                    // 级牌信息框下方左上空区，不再压中央出牌区/
+                    // 操作组倒计时与按钮。左家徽章在 h*0.34，
+                    // 气泡高约 52，中心 y=124 与其拉开。
                     messagePill
-                        .position(x: w / 2,
-                                  y: vm.grouped ? 74 : h * 0.42)
+                        .position(x: margin + 118, y: 124)
                         .zIndex(80)
                 }
 
-                if vm.phase == .playing {
+                // AI 回合倒计时贴 AI 头像旁（v2.0.30）；己方
+                // 倒计时已并入操作组（按钮排左侧），随组拖动。
+                if vm.phase == .playing && vm.currentSeat != 0 {
                     clockView.position(clockPosition(w: w, h: h, handTop: handTop))
                         .zIndex(65)
                 }
@@ -160,6 +164,9 @@ struct TableView: View {
                         maxX: w - margin - actionHalfW,
                         minY: 96, maxY: handTop - 42,
                         scaleFactor: scaleFactor,
+                        showClock: vm.phase == .playing
+                            && vm.currentSeat == 0,
+                        countdown: vm.countdown,
                         hintEnabled: vm.isPlayerTurn && !vm.trustee,
                         passEnabled: canPass,
                         playEnabled: vm.isPlayerTurn && !vm.trustee
@@ -346,18 +353,40 @@ struct TableView: View {
         .buttonStyle(NavyGoldButtonStyle())
     }
 
+    /// 中央提示气泡（v2.0.30 移左上 + 精美边框）：深蓝
+    /// 渐变底、双层金边（外粗内细）、圆角、微光阴影，
+    /// 左侧小喇叭金标；固定宽 224 左对齐排版，长句整齐
+    /// 折两行不难看。位置在级牌框下方左上空区。
     private var messagePill: some View {
-        Text(vm.message)
-            .font(.system(size: 13.5, weight: .bold))
-            .foregroundStyle(Theme.cream)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .background(Color.black.opacity(0.45), in: Capsule())
-            .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.55), lineWidth: 1))
-            .lineLimit(2)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 340)
-            .allowsHitTesting(false)
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: "megaphone.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Theme.gold)
+                .padding(.top, 1.5)
+            Text(vm.message)
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(Theme.cream)
+                .lineSpacing(2.5)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(width: 224, alignment: .leading)
+        .background(
+            LinearGradient(colors: [Theme.navyLight.opacity(0.92),
+                                    Theme.navyDeep.opacity(0.94)],
+                           startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14)
+            .strokeBorder(Theme.goldGradient, lineWidth: 1.8))
+        .overlay(RoundedRectangle(cornerRadius: 10.5)
+            .strokeBorder(Theme.gold.opacity(0.38), lineWidth: 0.8)
+            .padding(3.5))
+        .shadow(color: Theme.gold.opacity(0.35), radius: 9, y: 2)
+        .shadow(color: .black.opacity(0.45), radius: 6, y: 3)
+        .allowsHitTesting(false)
+        .transition(.opacity.combined(with: .offset(y: -6)))
     }
 
     // MARK: - 座位 / 气泡 / 闹钟
@@ -391,10 +420,11 @@ struct TableView: View {
                         colors: isOurs ? [Theme.goldLight, Theme.goldDark]
                                        : [Theme.navyLight, Theme.navy],
                         startPoint: .top, endPoint: .bottom))
-                // AI 真人头像（v2.0.29）：圆形裁切显示，资源
-                // 缺失回退首字徽章；自己保持「你」金色徽章。
-                if seat > 0,
-                   let img = AvatarImage.image(
+                // 真人头像（AI v2.0.29 / 己方 v2.0.30）：圆形
+                // 裁切显示，资源缺失回退首字徽章；己方徽章
+                // 显示真人头像+「你」+剩张数，当前回合金边
+                // 高亮保持（下方 overlay）。
+                if let img = AvatarImage.image(
                        vm.avatarResources.indices.contains(seat)
                            ? vm.avatarResources[seat] : "") {
                     Image(uiImage: img)
@@ -471,7 +501,7 @@ struct TableView: View {
         }
     }
 
-    /// 倒计时圆环锚点（v2.0.29 按天天爱掼蛋参考视频校准）：
+    /// AI 倒计时圆环锚点（己方已并入操作组，v2.0.30）：
     /// 视频里自己回合闹钟在面前居中、操作按钮排一线（不出与
     /// 提示之间，约屏宽 42% 处），不在左下头像旁。照此：
     /// 自己回合圆环移到面前居中（手牌上方中央区域、
@@ -495,54 +525,7 @@ struct TableView: View {
     /// 并随秒数轻微脉冲。四人统一大小，位置在当前玩家面前居中。
     /// 圆环用 trim + 线性动画，数字每秒更新一次，不逐帧重建整桌。
     private var clockView: some View {
-        let urgent = vm.countdown <= 5
-        let size: CGFloat = 52 * scaleFactor
-        let fraction = CGFloat(max(0, min(15, vm.countdown))) / 15.0
-        return ZStack {
-            Circle()
-                .fill(LinearGradient(
-                    colors: [Theme.navyLight, Theme.navyDeep],
-                    startPoint: .top, endPoint: .bottom))
-            Circle()
-                .strokeBorder(Theme.gold.opacity(0.35),
-                              lineWidth: max(1.2, 1.6 * scaleFactor))
-            // 进度圆环底轨
-            Circle()
-                .stroke(Theme.gold.opacity(0.22),
-                        style: StrokeStyle(lineWidth: max(3, 4 * scaleFactor),
-                                           lineCap: .round))
-                .padding(max(2.5, 3.5 * scaleFactor))
-            // 进度圆环：从顶部顺时针随倒计时缩短
-            Circle()
-                .trim(from: 0, to: fraction)
-                .stroke(urgent
-                            ? AnyShapeStyle(Color.red)
-                            : AnyShapeStyle(Theme.goldGradient),
-                        style: StrokeStyle(lineWidth: max(3, 4 * scaleFactor),
-                                           lineCap: .round))
-                .padding(max(2.5, 3.5 * scaleFactor))
-                .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 1.0), value: vm.countdown)
-            VStack(spacing: -3) {
-                Image(systemName: "alarm.fill")
-                    .font(.system(size: 10 * scaleFactor, weight: .bold))
-                    .foregroundStyle(urgent ? Color.red : Theme.gold)
-                Text("\(max(0, vm.countdown))")
-                    .font(.system(size: 20 * scaleFactor, weight: .black,
-                                  design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(urgent
-                        ? Color(red: 1.0, green: 0.45, blue: 0.42)
-                        : Theme.cream)
-            }
-        }
-        .frame(width: size, height: size)
-        .shadow(color: urgent ? Color.red.opacity(0.65)
-                              : Theme.gold.opacity(0.45),
-                radius: urgent ? 10 : 7, y: 2)
-        .scaleEffect(urgent && vm.countdown % 2 == 0 ? 1.09 : 1.0)
-        .animation(.easeInOut(duration: 0.45), value: vm.countdown)
-        .allowsHitTesting(false)
+        ClockRingView(countdown: vm.countdown, scaleFactor: scaleFactor)
     }
 
     // MARK: - 出牌区
@@ -1412,7 +1395,68 @@ private struct DragHandIcon: View {
     }
 }
 
-/// 操作按钮排（提示/不出/出牌 + 拖动手柄），独立视图（v2.0.18）：
+/// 倒计时圆环（v2.0.15 设计，v2.0.30 抽为独立视图）：
+/// 深蓝底金边圆环，进度随 15 秒缩短，中央数字+小闹钟；
+/// ≤5 秒变红脉冲。AI 回合贴头像旁、己方并入操作组共用。
+private struct ClockRingView: View {
+    var countdown: Int
+    var scaleFactor: CGFloat
+
+    var body: some View {
+        let urgent = countdown <= 5
+        let size: CGFloat = 52 * scaleFactor
+        let fraction = CGFloat(max(0, min(15, countdown))) / 15.0
+        return ZStack {
+            Circle()
+                .fill(LinearGradient(
+                    colors: [Theme.navyLight, Theme.navyDeep],
+                    startPoint: .top, endPoint: .bottom))
+            Circle()
+                .strokeBorder(Theme.gold.opacity(0.35),
+                              lineWidth: max(1.2, 1.6 * scaleFactor))
+            Circle()
+                .stroke(Theme.gold.opacity(0.22),
+                        style: StrokeStyle(lineWidth: max(3, 4 * scaleFactor),
+                                           lineCap: .round))
+                .padding(max(2.5, 3.5 * scaleFactor))
+            Circle()
+                .trim(from: 0, to: fraction)
+                .stroke(urgent
+                            ? AnyShapeStyle(Color.red)
+                            : AnyShapeStyle(Theme.goldGradient),
+                        style: StrokeStyle(lineWidth: max(3, 4 * scaleFactor),
+                                           lineCap: .round))
+                .padding(max(2.5, 3.5 * scaleFactor))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 1.0), value: countdown)
+            VStack(spacing: -3) {
+                Image(systemName: "alarm.fill")
+                    .font(.system(size: 10 * scaleFactor, weight: .bold))
+                    .foregroundStyle(urgent ? Color.red : Theme.gold)
+                Text("\(max(0, countdown))")
+                    .font(.system(size: 20 * scaleFactor, weight: .black,
+                                  design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(urgent
+                        ? Color(red: 1.0, green: 0.45, blue: 0.42)
+                        : Theme.cream)
+            }
+        }
+        .frame(width: size, height: size)
+        .shadow(color: urgent ? Color.red.opacity(0.65)
+                              : Theme.gold.opacity(0.45),
+                radius: urgent ? 10 : 7, y: 2)
+        .scaleEffect(urgent && countdown % 2 == 0 ? 1.09 : 1.0)
+        .animation(.easeInOut(duration: 0.45), value: countdown)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 操作组（倒计时 + 提示/不出/出牌 + 拖动手柄，v2.0.30
+/// 统一）：己方倒计时在按钮排左侧同一行，拖手柄整组一起
+/// 移动；拖动位置持久记忆（AppStorage，松手保存，下一局/
+/// 重开/杀掉重启恢复，默认位置仅首次使用）。独立视图
+/// （v2.0.18）：拖动只更新本视图 offset，不重建整桌。
 /// 拖动状态与记住的位置都在本视图内部，拖动时只更新本视图的
 /// offset 变换，整桌与手牌不重建；松手才写 UserDefaults 保存。
 /// 手柄为小巴掌图标（不带文字，Hayden 要求 v2.0.20）：
@@ -1425,6 +1469,8 @@ private struct ActionClusterView: View, Equatable {
         lhs.defaultPos == rhs.defaultPos && lhs.minX == rhs.minX
             && lhs.maxX == rhs.maxX && lhs.minY == rhs.minY
             && lhs.maxY == rhs.maxY && lhs.scaleFactor == rhs.scaleFactor
+            && lhs.showClock == rhs.showClock
+            && lhs.countdown == rhs.countdown
             && lhs.hintEnabled == rhs.hintEnabled
             && lhs.passEnabled == rhs.passEnabled
             && lhs.playEnabled == rhs.playEnabled
@@ -1436,6 +1482,8 @@ private struct ActionClusterView: View, Equatable {
     var minY: CGFloat
     var maxY: CGFloat
     var scaleFactor: CGFloat
+    var showClock: Bool
+    var countdown: Int
     var hintEnabled: Bool
     var passEnabled: Bool
     var playEnabled: Bool
@@ -1443,8 +1491,10 @@ private struct ActionClusterView: View, Equatable {
     var onPass: () -> Void
     var onPlay: () -> Void
 
-    @AppStorage("actionBarOffsetX") private var savedOffsetX: Double = 0
-    @AppStorage("actionBarOffsetY") private var savedOffsetY: Double = 0
+    // 拖动位置记忆（v2.0.30）：新键与旧按钮排位置分开，
+    // 首次为默认位置，拖过后松手保存，持久恢复。
+    @AppStorage("actionGroupOffsetX") private var savedOffsetX: Double = 0
+    @AppStorage("actionGroupOffsetY") private var savedOffsetY: Double = 0
     @State private var drag: CGSize = .zero
     @State private var isDragging = false
 
@@ -1502,6 +1552,19 @@ private struct ActionClusterView: View, Equatable {
                         }
                     })
             HStack(spacing: 10) {
+                // 己方倒计时槽位（v2.0.30）：常驻占位，己方
+                // 回合显示圆环，AI 回合留空，按钮位置不跳动；
+                // 整组已 scaleEffect，圆环传 scaleFactor 1。
+                ZStack {
+                    if showClock {
+                        ClockRingView(countdown: countdown,
+                                      scaleFactor: 1)
+                            .transition(.opacity
+                                .combined(with: .scale(scale: 0.8)))
+                    }
+                }
+                .frame(width: 52, height: 52)
+                .animation(.easeInOut(duration: 0.25), value: showClock)
                 actionButton("提示", prominent: false,
                              enabled: hintEnabled) { onHint() }
                 actionButton("不出", prominent: false,
