@@ -4,7 +4,7 @@
 
 ## 与旧壳版的区别
 
-| | 旧壳版 `ios/` | 原生版 `ios-native/`（本目录） |
+| | 旧壳版 `ios-shell-backup/`（备份） | 原生版 `ios-native/`（本目录） |
 |---|---|---|
 | 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
 | 版本 | v1.3.8 | v2.0.37 |
@@ -18,17 +18,21 @@
 
 工程由 XcodeGen 生成，未签名打包，流程与旧壳版一致：
 
-1. GitHub Actions：推送 `ios-native/**` 或手动触发 `Build Native IPA` 工作流
-   （`.github/workflows/build-native-ipa.yml`），在 macos-26 + Xcode 26 上
+1. GitHub Actions：推送 `ios/**` 或手动触发 `Build IPA` 工作流
+   （`.github/workflows/build-ipa.yml`），在仓库根 `ios/` 目录（构建入口，
+   只有一个 `project.yml`，跨目录引用本目录源码）执行
    `brew install xcodegen` → `xcodegen generate` → `xcodebuild` 未签名构建 →
-   打包 `Payload/YiQiLaiGuanDanNative.app` 为 `YiQiLaiGuanDanNative.ipa`，
-   工件名 `YiQiLaiGuanDan-Native-ipa`。打包步骤会校验 Payload 结构、
-   `CFBundleExecutable`、`CFBundleShortVersionString`、可执行权限，
-   以及三个资源文件确实进了 app bundle。
+   打包 `Payload/YiQiLaiGuanDan.app` 为 `YiQiLaiGuanDan.ipa`，
+   工件名 `YiQiLaiGuanDan-ipa`。只推 `ios-native/**` 不触发打包，
+   需顺带改 `ios/**` 任一文件。
 2. 本地（需 Mac）：在本目录执行 `xcodegen generate` 后用 Xcode 打开
    `YiQiLaiGuanDanNative.xcodeproj`。最低系统 iOS 17.0，iPhone / iPad 通用。
 
 生成的 `.xcodeproj`、`build/`、`Payload/`、`.ipa` 都是构建产物，不进仓库。
+
+## 仓库结构
+
+本目录只放原生版源码与构建必需文件：`YiQiLaiGuanDanNative/`（Swift 源码、Assets、Info.plist、Resources 资源）、`project.yml`、`tests/`、`tools/`、`AppIcon-1024.png.b64`（构建时解码图标）。预览图、图标候选、BGM 试听、背景/头像原图等工作素材统一放在本地 `assets-work/`（已 `.gitignore`，不进仓库）。仓库根 `ios/` 是构建入口（只有一个 `project.yml`），旧壳版完整备份在 `ios-shell-backup/`。
 
 ## 资源说明
 
@@ -48,7 +52,7 @@
   注意：仓库里不依赖该 png 文件存在（本地若有同名 png 只是占位，推送时排除），
   每次构建都会重新解码生成。
 
-`project.yml` 里主源码目录排除了 `Resources/**`，四个资源文件逐个显式声明
+`project.yml` 里主源码目录排除了 `Resources/**`，17 个资源文件（大小王、语音、BGM、8 张牌桌背景、5 张头像）逐个显式声明
 `buildPhase: resources`，确保拷贝进 app bundle 根目录
 （`Bundle.main.url(forResource:withExtension:)` 可直接取到）。
 

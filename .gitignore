@@ -1,0 +1,18 @@
+# 本地工作素材（预览图/候选图/BGM 试听/原图），不进仓库
+assets-work/
+
+# 构建产物
+*.ipa
+Payload/
+build/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+
+# 构建时由 AppIcon-1024.png.b64 解码生成，不进仓库
+**/AppIcon.appiconset/AppIcon-1024.png
+
+# Python / 系统
+__pycache__/
+*.pyc
+.DS_Store
