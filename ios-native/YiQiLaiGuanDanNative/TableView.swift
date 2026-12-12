@@ -474,8 +474,8 @@ struct TableView: View {
     /// 倒计时圆环锚点（v2.0.29 按天天爱掼蛋参考视频校准）：
     /// 视频里自己回合闹钟在面前居中、操作按钮排一线（不出与
     /// 提示之间，约屏宽 42% 处），不在左下头像旁。照此：
-    /// 自己回合圆环移到面前居中偏左的操作线（x≈0.42w、
-    /// y=handTop-54），在理牌列之上、不挡头像/手牌，按钮排
+    /// 自己回合圆环移到面前居中（手牌上方中央区域、
+    /// x=w/2-96 避开中央出牌区、y=handTop-62），在理牌列之上、不挡头像/手牌，按钮排
     /// 默认在右侧不重叠（用户拖按钮排过来时圆环图层在按钮
     /// 之下不抢触摸）；三位 AI 回合贴各自头像徽章内侧同一行
     /// （对家徽章左侧、左右家徽章内侧，气泡在上方、出牌区
@@ -486,7 +486,7 @@ struct TableView: View {
         case 1: return CGPoint(x: 154, y: h * 0.34 + 4)
         case 2: return CGPoint(x: w / 2 - 92, y: 34)
         case 3: return CGPoint(x: w - 154, y: h * 0.34 + 4)
-        default: return CGPoint(x: w * 0.42, y: handTop - 54)
+        default: return CGPoint(x: w / 2 - 96, y: handTop - 62)
         }
     }
 
