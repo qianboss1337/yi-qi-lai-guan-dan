@@ -1118,6 +1118,26 @@ final class GameViewModel: ObservableObject {
         hintIdx = 0
     }
 
+    /// 滑动选牌批量设置（v2.0.25）：一次手势事件划过的牌
+    /// 整批选中/取消，只发布一次更新；音效+轻震动反馈一次，
+    /// 避免逐张 toggle 的多次重排与双重点击音。
+    func slideSelect(_ cards: [Card], select: Bool) {
+        if trustee { setTrustee(false) }
+        let ids = Set(cards.map { $0.id })
+            .intersection(Set(hands[0].map { $0.id }))
+        guard !ids.isEmpty else { return }
+        if select {
+            guard !ids.isSubset(of: selected) else { return }
+            selected.formUnion(ids)
+        } else {
+            guard !ids.isDisjoint(with: selected) else { return }
+            selected.subtract(ids)
+        }
+        SoundManager.shared.click()
+        SoundManager.shared.haptic()
+        hintIdx = 0
+    }
+
     func clearSelection() {
         selected = []
         hintIdx = 0

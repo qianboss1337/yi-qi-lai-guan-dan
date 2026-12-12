@@ -7,7 +7,7 @@ targets:
   YiQiLaiGuanDan:
     type: application
     platform: iOS
-    # 全原生版 v2.0.25（首出标记右边精美动画徽章）：源码主目录在 ../ios-native，这里只是借用已有
+    # 全原生版 v2.0.25（首出标记右边精美动画徽章+滑动选牌增强）：源码主目录在 ../ios-native，这里只是借用已有
     # Build IPA workflow（push ios/** 触发）的构建入口，跨目录引用原生源码。
     # 旧壳版完整备份在 ios-shell-backup/，可随时回退。
     sources:

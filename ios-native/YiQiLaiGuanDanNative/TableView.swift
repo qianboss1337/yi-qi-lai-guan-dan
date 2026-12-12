@@ -666,29 +666,59 @@ struct TableView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard n > 0, !vm.trustee else { return }
-                    // v2.0.24：命中收紧到牌面实际范围。手牌区比
-                    // 牌高 60pt，以前只判横坐标，点牌上方空白也
-                    // 选中（Hayden 反馈）。纵向必须落在牌面上
-                    // （容差 3pt），横向容差由 12 收紧到 2。
-                    let cardTop = handH - 6 - cardW * 1.42
-                    guard value.location.y >= cardTop - 3,
-                          value.location.y <= handH - 3 else { return }
+                    guard n > 0, !vm.trustee,
+                          !handDrag.slideInvalid else { return }
+                    // v2.0.24 命中收紧 + v2.0.25 滑动选牌：
+                    // 起点必须落在牌面上（纵向容差 3pt，选中
+                    // 上移的牌按上移后位置判），点/滑起点在
+                    // 牌上方空白整段无效，不误选。
                     let x = value.location.x
                     guard x >= startX - 2,
                           x <= startX + CGFloat(n - 1) * step + cardW + 2 else {
+                        if handDrag.slideSelecting == nil {
+                            handDrag.slideInvalid = true
+                        }
                         return
                     }
                     let raw = step > 0 ? Int((x - startX) / step) : 0
                     let index = min(max(raw, 0), n - 1)
-                    let card = hand[index]
-                    if !handDrag.visited.contains(card.id) {
-                        handDrag.visited.insert(card.id)
-                        vm.toggleSelect(card)
-                        SoundManager.shared.click()
+                    let cardTop = handH - 6 - cardW * 1.42
+                        - (vm.selected.contains(hand[index].id) ? 12 : 0)
+                    guard value.location.y >= cardTop - 3,
+                          value.location.y <= handH - 3 else {
+                        if handDrag.slideSelecting == nil {
+                            handDrag.slideInvalid = true
+                        }
+                        return
+                    }
+                    // 起点决定模式：未选→划过选中，已选→划过取消
+                    if handDrag.slideSelecting == nil {
+                        handDrag.slideSelecting =
+                            !vm.selected.contains(hand[index].id)
+                        handDrag.slideLastIndex = index
+                    }
+                    // 快滑补齐：两采样点之间的牌全部算划过，
+                    // 方向任意（左右滑都行），不跳牌
+                    let from = handDrag.slideLastIndex
+                    handDrag.slideLastIndex = index
+                    let lo = min(from, index), hi = max(from, index)
+                    var batch: [Card] = []
+                    for i in lo...hi
+                    where !handDrag.visited.contains(hand[i].id) {
+                        handDrag.visited.insert(hand[i].id)
+                        batch.append(hand[i])
+                    }
+                    if !batch.isEmpty {
+                        vm.slideSelect(batch,
+                                       select: handDrag.slideSelecting ?? true)
                     }
                 }
-                .onEnded { _ in handDrag.visited.removeAll() })
+                .onEnded { _ in
+                    handDrag.visited.removeAll()
+                    handDrag.slideSelecting = nil
+                    handDrag.slideLastIndex = -1
+                    handDrag.slideInvalid = false
+                })
     }
 
     /// 一键理分组显示（v2.0.9）：按 AI.groupHand 的牌型组合分列，
@@ -783,43 +813,70 @@ struct TableView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard !vm.trustee else { return }
+                    guard !vm.trustee, !handDrag.groupedInvalid else { return }
                     let col = columnIndex(at: value.location.x,
                                           groupX: groupX,
                                           groupWidths: groupWidths)
-                    if handDrag.groupedStart == nil {
+                    let isFirstEvent = handDrag.groupedStart == nil
+                    if isFirstEvent {
                         handDrag.groupedStart = Date()
                         handDrag.groupedStartCol = col
                         handDrag.groupedMoved = false
                         handDrag.groupedVisited = []
+                        handDrag.groupedLastCol = col
+                        handDrag.groupedSelecting = nil
                     }
-                    guard col >= 0 else { return }
-                    // v2.0.24：纵向必须落在该列实际牌面范围内
-                    // （列顶到列底，容差 3pt），点列上方空白不选
+                    // 起点不在任何列牌面上：整段手势无效
+                    // （v2.0.24 命中收紧，点列上方空白不选，
+                    // 滑进列里也不补选）
+                    guard col >= 0 else {
+                        if isFirstEvent {
+                            handDrag.groupedInvalid = true
+                        }
+                        return
+                    }
                     let colTop = bottomY - cardH
                         - CGFloat(max(groups[col].count - 1, 0)) * stepY
+                        - (groups[col].allSatisfy {
+                            vm.selected.contains($0.id) } ? 12 : 0)
                     guard value.location.y >= colTop - 3,
                           value.location.y <= bottomY + 3 else {
-                        if handDrag.groupedStartCol == col
-                            && !handDrag.groupedMoved {
-                            handDrag.groupedStartCol = -1
+                        if isFirstEvent {
+                            handDrag.groupedInvalid = true
                         }
                         return
                     }
                     if col != handDrag.groupedStartCol {
                         handDrag.groupedMoved = true
                     }
-                    // 滑动进入新列：整组选中（第一列等松手判定
-                    // 短按整组 / 长按单张，避免误选）
-                    if handDrag.groupedMoved && !handDrag.groupedVisited.contains(col) {
-                        if handDrag.groupedVisited.isEmpty
-                            && handDrag.groupedStartCol >= 0 {
-                            vm.toggleSelectGroup(groups[handDrag.groupedStartCol])
-                            handDrag.groupedVisited.insert(handDrag.groupedStartCol)
+                    // 滑动选列（v2.0.25）：模式由起点列决定
+                    // （整列已选→划过取消，否则划过整列选中），
+                    // 快滑补齐中间列；第一列等确认滑动后才
+                    // 应用，避免与短按整组/长按单张冲突。
+                    if handDrag.groupedMoved {
+                        if handDrag.groupedSelecting == nil,
+                           handDrag.groupedStartCol >= 0 {
+                            let startGroup = groups[handDrag.groupedStartCol]
+                            handDrag.groupedSelecting = !startGroup.allSatisfy {
+                                vm.selected.contains($0.id) }
                         }
-                        handDrag.groupedVisited.insert(col)
-                        vm.toggleSelectGroup(groups[col])
+                        let from = handDrag.groupedLastCol >= 0
+                            ? handDrag.groupedLastCol : col
+                        let lo = min(from, col), hi = max(from, col)
+                        var batch: [Card] = []
+                        for c in lo...hi
+                        where c >= 0 && c < groups.count
+                            && !handDrag.groupedVisited.contains(c) {
+                            handDrag.groupedVisited.insert(c)
+                            batch.append(contentsOf: groups[c])
+                        }
+                        if !batch.isEmpty {
+                            vm.slideSelect(
+                                batch,
+                                select: handDrag.groupedSelecting ?? true)
+                        }
                     }
+                    handDrag.groupedLastCol = col
                 }
                 .onEnded { value in
                     defer {
@@ -827,8 +884,12 @@ struct TableView: View {
                         handDrag.groupedStartCol = -1
                         handDrag.groupedMoved = false
                         handDrag.groupedVisited = []
+                        handDrag.groupedSelecting = nil
+                        handDrag.groupedLastCol = -1
+                        handDrag.groupedInvalid = false
                     }
                     guard !vm.trustee, !handDrag.groupedMoved,
+                          !handDrag.groupedInvalid,
                           handDrag.groupedStartCol >= 0,
                           handDrag.groupedStartCol < groups.count else { return }
                     let duration = handDrag.groupedStart
@@ -1198,10 +1259,20 @@ private struct DealtCountLabel: View {
 /// 拖动中改它不触发视图更新，避免每划过一张牌整桌重建闪烁。
 private final class HandDragTracker: ObservableObject {
     var visited: Set<Int> = []
+    // 滑动选牌模式（v2.0.25）：由起点牌决定整段滑动是选中
+    // 还是取消（起点已选→划过取消，起点未选→划过选中）；
+    // slideLastIndex 用于快滑时补齐两采样点之间跳过的牌；
+    // 起点不在牌面上则整段手势无效（命中收紧不回退）。
+    var slideSelecting: Bool? = nil
+    var slideLastIndex: Int = -1
+    var slideInvalid: Bool = false
     var groupedVisited: Set<Int> = []
     var groupedStart: Date? = nil
     var groupedStartCol: Int = -1
     var groupedMoved: Bool = false
+    var groupedSelecting: Bool? = nil
+    var groupedLastCol: Int = -1
+    var groupedInvalid: Bool = false
 }
 
 /// 拖动手柄小手图标（v2.0.20，Hayden 要求）：平时是张开的
