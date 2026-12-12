@@ -7,27 +7,41 @@ targets:
   YiQiLaiGuanDan:
     type: application
     platform: iOS
+    # 全原生版 v2.0.0：源码主目录在 ../ios-native，这里只是借用已有
+    # Build IPA workflow（push ios/** 触发）的构建入口，跨目录引用原生源码。
+    # 旧壳版完整备份在 ios-shell-backup/，可随时回退。
     sources:
-      - path: YiQiLaiGuanDan
+      - path: ../ios-native/YiQiLaiGuanDanNative
+        excludes:
+          - "Resources/**"
+      - path: ../ios-native/YiQiLaiGuanDanNative/Resources/JokerBig.b64
+        buildPhase: resources
+      - path: ../ios-native/YiQiLaiGuanDanNative/Resources/JokerSmall.b64
+        buildPhase: resources
+      - path: ../ios-native/YiQiLaiGuanDanNative/Resources/VoiceData.json
+        buildPhase: resources
     preBuildScripts:
       - name: Decode app icon
         script: |
-          base64 -D -i "$SRCROOT/AppIcon-1024.png.b64" -o "$SRCROOT/YiQiLaiGuanDan/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
-          ls -l "$SRCROOT/YiQiLaiGuanDan/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          base64 -D -i "$SRCROOT/../ios-native/AppIcon-1024.png.b64" -o "$SRCROOT/../ios-native/YiQiLaiGuanDanNative/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          ls -l "$SRCROOT/../ios-native/YiQiLaiGuanDanNative/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
     postBuildScripts:
       - name: Ensure executable permission
         script: |
           chmod +x "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
           ls -l "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
           /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          ls -la "$TARGET_BUILD_DIR/$PRODUCT_NAME.app" || true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.qianboss1337.yiqilaiguandan
-        MARKETING_VERSION: "1.3.3"
+        # 与旧壳版 com.qianboss1337.yiqilaiguandan 并存，方便侧载对比测试
+        PRODUCT_BUNDLE_IDENTIFIER: com.qianboss1337.yiqilaiguandan.native
+        MARKETING_VERSION: "2.0.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_FILE: YiQiLaiGuanDan/Info.plist
+        INFOPLIST_FILE: ../ios-native/YiQiLaiGuanDanNative/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         SWIFT_VERSION: "5.0"
         CODE_SIGNING_ALLOWED: "NO"
