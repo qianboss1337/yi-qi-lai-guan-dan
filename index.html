@@ -786,42 +786,90 @@
       .rg-sub{ margin:.7rem 0 0; font-size:.92rem; font-weight:700; letter-spacing:.2em; padding-left:.2em; color:#9fd8cb; text-shadow:0 2px 8px rgba(0,0,0,.6); }
       @media (prefers-reduced-motion: reduce){ .rg-phone,.rg-arc,.rg-title,.rg-inner{ animation:none !important; } .rg-phone{ transform:rotate(-45deg); } }
 
-      /* ---------- Liquid Glass buttons (v1.1.0) ----------
-         Every tappable button becomes a piece of tinted glass floating
-         over the table / home backdrop: the colour of each button is kept
-         as a translucent tint, the scene behind it is blurred and
-         saturated through backdrop-filter, a soft specular gloss sits
-         on the top half (::before), and a bright rim + inner edge light
-         sell the thick-glass edge. The drop shadow is a soft ambient
-         one (no hard 3px bottom bar) so the buttons read as floating
-         glass, and :active squashes them slightly like liquid settling.
-         Buttons whose ::after already carries the shine sweep (.hbtn,
-         .mode-btn) keep it — the sweep runs above the gloss. Where
-         backdrop-filter is unavailable the tints are opaque enough to
-         stay readable on their own. */
+      /* ---------- Apple Liquid Glass buttons (v1.1.1) ----------
+         A faithful take on Apple's Liquid Glass material (iOS 26),
+         replacing the plain frosted blur of v1.1.0. Four things make
+         it read as real glass rather than frosted plastic:
+         1. LENSING — the backdrop is not just blurred, it is bent at
+            the rim: an SVG displacement filter (#lg-refract, defined
+            in the body) refracts whatever sits behind the button,
+            strongest at the edges and nil in the middle, like light
+            passing through the thick edge of a glass lens. Engines
+            that cannot run an SVG backdrop filter (Safari today)
+            never get the html.lg-refract class — a JS probe at the
+            end of the script adds it only where the filter sticks —
+            and keep the blur below instead.
+         2. SPECULAR RIM — a thin masked gradient ring (::after)
+            catches the light around the whole edge, near-white where
+            the light lands and quieter underneath, over a stack of
+            inset edge lights that fake the glass thickness.
+         3. LIVE HIGHLIGHT — the gloss (::before) is a specular spot
+            centred on --lgx/--lgy, which the pointer/touch tracker
+            keeps under the finger or cursor, so the highlight flows
+            across the glass as you press and slide, the way light
+            moves over real glass when you tilt it. The spot rides at
+            z-index:-1: over the tint, under the label.
+         4. LIQUID PRESS — pressing squashes the button fast, the
+            release settles with a spring overshoot, and the specular
+            spot flares while the glass is held (.lg-on).
+         The old periodic shine sweeps on .hbtn / .mode-btn retire —
+         real glass does not sweep itself, it answers the light —
+         their ::after slots are reset below and reused for the rim.
+         Where backdrop-filter is unavailable the tints stay opaque
+         enough to read on their own (see the @supports block). */
       .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x{
         position:relative;
-        -webkit-backdrop-filter:blur(18px) saturate(180%) brightness(1.07);
-        backdrop-filter:blur(18px) saturate(180%) brightness(1.07);
-        border:1px solid rgba(255,255,255,.48);
+        -webkit-backdrop-filter:blur(12px) saturate(185%) brightness(1.09);
+        backdrop-filter:blur(12px) saturate(185%) brightness(1.09);
+        border:1px solid rgba(255,255,255,.45);
         box-shadow:
-          inset 0 1px 1px rgba(255,255,255,.65),
-          inset 0 -1px 1px rgba(255,255,255,.14),
-          inset 1px 0 2px rgba(255,255,255,.16),
-          inset -1px 0 2px rgba(255,255,255,.08),
-          inset 0 0 0 1px rgba(255,255,255,.06),
-          0 10px 28px rgba(0,18,14,.28),
+          inset 0 1px 1px rgba(255,255,255,.7),
+          inset 0 -1px 1px rgba(255,255,255,.16),
+          inset 1px 0 2px rgba(255,255,255,.20),
+          inset -1px 0 2px rgba(255,255,255,.10),
+          inset 0 0 0 1px rgba(255,255,255,.07),
+          inset 0 14px 20px -14px rgba(255,255,255,.35),
+          inset 0 -12px 18px -12px rgba(255,255,255,.16),
+          0 12px 30px rgba(0,18,14,.30),
           0 2px 8px rgba(0,18,14,.20);
-        transition:transform .16s cubic-bezier(.3,1.4,.5,1), box-shadow .18s ease, filter .18s ease, background .18s ease, color .15s ease;
+        transition:transform .5s cubic-bezier(.3,1.6,.4,1), box-shadow .25s ease, filter .2s ease, background .2s ease, color .15s ease;
       }
+      /* lensing layer: only under html.lg-refract, which the probe
+         sets solely where an SVG backdrop filter actually applies —
+         the backdrop is displaced through #lg-refract (bent at the
+         rim, untouched in the centre) over a whisper of blur */
+      html.lg-refract .btn,html.lg-refract .hbtn,html.lg-refract .mode-btn,html.lg-refract .minor-btn,html.lg-refract .suit-btn,html.lg-refract .bar-btn,html.lg-refract .set-toggle,html.lg-refract .modal-x{
+        -webkit-backdrop-filter:blur(4px) saturate(185%) brightness(1.09);
+        backdrop-filter:url(#lg-refract) blur(4px) saturate(185%) brightness(1.09);
+      }
+      /* live specular gloss: a spot of light that follows the finger /
+         cursor (--lgx/--lgy), laid over a faint top sheen */
       .btn::before,.hbtn::before,.mode-btn::before,.minor-btn::before,.suit-btn::before,.bar-btn::before,.set-toggle::before,.modal-x::before{
-        content:""; position:absolute; inset:1px; bottom:auto; height:52%;
-        border-radius:inherit; border-bottom-left-radius:60% 100%; border-bottom-right-radius:60% 100%;
-        background:linear-gradient(180deg, rgba(255,255,255,.38), rgba(255,255,255,.10) 58%, rgba(255,255,255,0));
-        pointer-events:none; z-index:0;
+        content:""; position:absolute; inset:0; border-radius:inherit;
+        background:
+          radial-gradient(78% 100% at var(--lgx,50%) var(--lgy,-25%), rgba(255,255,255,.55), rgba(255,255,255,.13) 48%, rgba(255,255,255,0) 68%),
+          linear-gradient(180deg, rgba(255,255,255,.26), rgba(255,255,255,.05) 55%, rgba(255,255,255,0) 82%);
+        opacity:.8; transition:opacity .25s ease;
+        pointer-events:none; z-index:-1;
       }
-      /* the gloss must never dim the label: real content rides above it */
-      .btn>*,.bar-btn>*,.minor-btn>*,.set-toggle>*,.suit-btn>*,.modal-x>*{ position:relative; z-index:1; }
+      .btn.lg-on::before,.hbtn.lg-on::before,.mode-btn.lg-on::before,.minor-btn.lg-on::before,.suit-btn.lg-on::before,.bar-btn.lg-on::before,.set-toggle.lg-on::before,.modal-x.lg-on::before{ opacity:1; }
+      /* specular rim: a gradient ring masked down to the border box —
+         bright where the light lands, quiet along the bottom edge.
+         The sweep-era properties still set on .hbtn::after /
+         .mode-btn::after above (offsets, skew, keyframes) are reset
+         here so the ring paints clean. */
+      .btn::after,.hbtn::after,.mode-btn::after,.minor-btn::after,.suit-btn::after,.bar-btn::after,.set-toggle::after,.modal-x::after{
+        content:""; position:absolute; inset:0; width:auto; height:auto;
+        transform:none; animation:none;
+        border-radius:inherit; padding:1.5px;
+        background:linear-gradient(168deg, rgba(255,255,255,.95) 0%, rgba(255,255,255,.38) 30%, rgba(255,255,255,.07) 52%, rgba(255,255,255,.16) 76%, rgba(255,255,255,.55) 100%);
+        -webkit-mask:linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        -webkit-mask-composite:xor;
+        mask:linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        mask-composite:exclude;
+        pointer-events:none; z-index:2;
+      }
+      .mode-btn::after{ padding:2px; }
       /* --- tints: each button keeps its colour, turned to glass --- */
       .btn{ overflow:hidden; background:linear-gradient(155deg, rgba(120,235,205,.52), rgba(21,161,134,.46) 55%, rgba(10,114,99,.52)); text-shadow:0 1px 3px rgba(0,40,32,.45); }
       .btn.primary,.btn.pass,.btn.play.ready{ background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.62) 55%, rgba(217,147,13,.66)); color:#5f3a00; border-color:rgba(255,246,200,.75); text-shadow:0 1px 0 rgba(255,255,255,.35); }
@@ -840,17 +888,22 @@
       .bar-btn.trustee.on{ background:linear-gradient(155deg, rgba(255,240,170,.8), rgba(245,185,33,.64) 55%, rgba(217,147,13,.68)); color:#5a3800; border-color:rgba(255,246,200,.8); box-shadow:inset 0 1px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px rgba(0,18,14,.28), 0 0 18px rgba(245,185,33,.5); text-shadow:0 1px 0 rgba(255,255,255,.35); }
       .modal-x{ overflow:hidden; background:linear-gradient(155deg, rgba(90,115,190,.42), rgba(16,28,64,.5) 58%, rgba(8,14,34,.56)); border-color:rgba(232,201,106,.65); }
       .modal .btn{ overflow:hidden; }
-      /* --- liquid press / hover: a small squash + brighter glass --- */
+      /* --- liquid press: a fast squash going down, a spring settle
+         coming back up, and the glass brightens while it is held --- */
       @media (hover:hover){
         .btn:not(:disabled):hover,.hbtn:hover,.mode-btn:hover,.minor-btn:hover,.suit-btn:hover,.bar-btn:hover,.set-toggle:hover,.modal-x:hover{ filter:brightness(1.09) saturate(1.06); }
       }
-      .btn:not(:disabled):active,.bar-btn:active,.minor-btn:active,.set-toggle:active{ transform:translateY(1px) scale(.97); box-shadow:inset 0 1px 1px rgba(255,255,255,.55), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 0 1px rgba(255,255,255,.06), 0 4px 14px rgba(0,18,14,.26), 0 1px 4px rgba(0,18,14,.2); }
-      .btn.primary:not(:disabled):active{ box-shadow:inset 0 1px 1px rgba(255,255,255,.6), inset 0 -1px 1px rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.06), 0 4px 14px rgba(0,18,14,.26), 0 1px 4px rgba(0,18,14,.2); }
-      .hbtn:active{ transform:translateY(1px) scale(.96); box-shadow:inset 0 1px 1px rgba(255,255,255,.55), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 0 1px rgba(255,255,255,.06), 0 4px 14px rgba(0,18,14,.3); }
-      .mode-btn:active{ transform:translateY(2px) scale(.975); }
-      .suit-btn:active{ transform:translateY(1px) scale(.94); }
-      .modal-x:active{ transform:scale(.92); }
-      .btn:disabled{ -webkit-backdrop-filter:blur(10px) saturate(140%); backdrop-filter:blur(10px) saturate(140%); }
+      .btn:not(:disabled):active,.bar-btn:active,.minor-btn:active,.set-toggle:active,.hbtn:active,.mode-btn:active,.suit-btn:active,.modal-x:active{ transition-duration:.12s,.12s,.12s,.12s,.12s; filter:brightness(1.1) saturate(1.05); }
+      .btn:not(:disabled):active,.bar-btn:active,.minor-btn:active,.set-toggle:active{ transform:scale(.95); box-shadow:inset 0 1px 1px rgba(255,255,255,.6), inset 0 -1px 1px rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.07), inset 0 14px 20px -14px rgba(255,255,255,.4), 0 4px 14px rgba(0,18,14,.26), 0 1px 4px rgba(0,18,14,.2); }
+      .hbtn:active{ transform:scale(.93); }
+      .mode-btn:active{ transform:scale(.97); }
+      .suit-btn:active{ transform:scale(.9); }
+      .modal-x:active{ transform:scale(.88); }
+      .btn:disabled{ -webkit-backdrop-filter:blur(8px) saturate(140%); backdrop-filter:blur(8px) saturate(140%); filter:saturate(.65) brightness(.97); }
+      @media (prefers-reduced-motion: reduce){
+        .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x,
+        .btn::before,.hbtn::before,.mode-btn::before,.minor-btn::before,.suit-btn::before,.bar-btn::before,.set-toggle::before,.modal-x::before{ transition:none; }
+      }
       @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
         .btn{ background:linear-gradient(180deg,#2fbfa5,#0d8567); }
         .btn.primary,.btn.pass,.btn.play.ready,.set-toggle{ background:linear-gradient(180deg,#ffe066,#f5a623); }
@@ -863,6 +916,28 @@
     </style>
   </head>
   <body>
+    <!-- Apple Liquid Glass refraction filter (#lg-refract): two
+         gradient maps — R encodes horizontal bend, G vertical bend.
+         Each is neutral grey (128 = no shift) across the middle and
+         ramps only near the rim, so the backdrop behind a button is
+         displaced at its edges and left alone in the centre, like
+         light through a real glass lens. The two maps are merged
+         channel-wise (R from the X map, G from the Y map) and fed to
+         feDisplacementMap. Only applied under html.lg-refract, which
+         the capability probe in the script sets — engines without
+         SVG backdrop filters (Safari) never reference it. -->
+    <svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+      <defs>
+        <filter id="lg-refract" x="-6%" y="-6%" width="112%" height="112%" color-interpolation-filters="sRGB">
+          <feImage href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='0'%3E%3Cstop offset='0' stop-color='%23ff8000'/%3E%3Cstop offset='.13' stop-color='%23808000'/%3E%3Cstop offset='.87' stop-color='%23808000'/%3E%3Cstop offset='1' stop-color='%23008000'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E" x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" result="mapX"/>
+          <feColorMatrix in="mapX" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 1" result="chanX"/>
+          <feImage href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='%2380ff00'/%3E%3Cstop offset='.2' stop-color='%23808000'/%3E%3Cstop offset='.8' stop-color='%23808000'/%3E%3Cstop offset='1' stop-color='%23800000'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E" x="0%" y="0%" width="100%" height="100%" preserveAspectRatio="none" result="mapY"/>
+          <feColorMatrix in="mapY" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 0 1" result="chanY"/>
+          <feComposite in="chanX" in2="chanY" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="map"/>
+          <feDisplacementMap in="SourceGraphic" in2="map" scale="24" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+      </defs>
+    </svg>
     <main>
       <div class="table-wrap" id="tableWrap">
         <!-- FPS readout (only while the 显示帧率 setting is on) -->
@@ -997,7 +1072,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.1.0">v1.1.0</div>
+      <div class="home-version" aria-label="游戏版本 v1.1.1">v1.1.1</div>
     </div>
 
     <!-- rotate gate: forced landscape. Shown by the CSS orientation
@@ -3915,6 +3990,48 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
        and nothing retires the gate, so rotating back to portrait mid-game
        covers the table again, and rotating back to landscape returns to
        the same untouched game state. */
+
+    /* ---- Apple Liquid Glass: live specular highlight + lensing probe ----
+       Two jobs. (1) The specular spot on every glass button follows the
+       finger / cursor: delegated pointer handlers keep --lgx/--lgy set
+       to the contact point (as % of the button box) on whichever glass
+       button is under the pointer, and .lg-on flares the spot while
+       the button is held — the highlight flows across the glass as you
+       press and slide, like light moving over a real lens. Buttons are
+       static DOM, so delegation covers every current and future one,
+       including the settings-preview replicas. (2) The lensing probe:
+       html.lg-refract is added only when this engine actually accepts
+       an SVG filter reference in backdrop-filter, so Safari (blur
+       fallback) never touches the displacement path. */
+    (function(){
+      var SEL = '.btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x';
+      try {
+        var probe = document.createElement('div');
+        probe.style.backdropFilter = 'url(#lg-refract)';
+        if (probe.style.backdropFilter.indexOf('url') > -1) document.documentElement.classList.add('lg-refract');
+      } catch (e) {}
+      function glassAt(t){ return (t && t.closest) ? t.closest(SEL) : null; }
+      function aim(el, x, y){
+        var r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        el.style.setProperty('--lgx', (((x - r.left) / r.width) * 100).toFixed(1) + '%');
+        el.style.setProperty('--lgy', (((y - r.top) / r.height) * 100).toFixed(1) + '%');
+      }
+      document.addEventListener('pointermove', function(e){
+        var el = glassAt(e.target);
+        if (el) aim(el, e.clientX, e.clientY);
+      }, { passive:true });
+      document.addEventListener('pointerdown', function(e){
+        var el = glassAt(e.target);
+        if (el){ aim(el, e.clientX, e.clientY); el.classList.add('lg-on'); }
+      }, { passive:true });
+      function release(e){
+        var el = glassAt(e.target);
+        if (el) el.classList.remove('lg-on');
+      }
+      document.addEventListener('pointerup', release, { passive:true });
+      document.addEventListener('pointercancel', release, { passive:true });
+    })();
 
     showHome(null);
     </script>
