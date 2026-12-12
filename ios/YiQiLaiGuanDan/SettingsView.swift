@@ -15,18 +15,43 @@ struct NativeSettingsView: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             ZStack {
-                Color.black.opacity(0.5)
-                    .ignoresSafeArea()
-                    .onTapGesture { close() }
+                // 遮罩与面板动画分离：遮罩只做透明度过渡且铺满全屏
+                // （含安全区），绝不参与缩放——旧版整个设置层一起
+                // scale，黑色遮罩边缘收缩露边，就是用户看到的黑边。
+                backdrop
+                    .transition(.opacity)
 
                 panel(landscape: landscape)
                     .frame(maxWidth: landscape ? 800 : 540)
                     .frame(height: min(landscape ? 352 : 472, geo.size.height - 24))
                     .padding(.horizontal, landscape ? 36 : 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.92)
+                            .combined(with: .opacity)
+                            .combined(with: .offset(y: 14)),
+                        removal: .scale(scale: 0.96)
+                            .combined(with: .opacity)
+                            .combined(with: .offset(y: 8))))
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.94)))
+        .ignoresSafeArea()
+    }
+
+    /// 全屏半透明暗化 + 毛玻璃模糊，游戏画面透出，不再是死黑底。
+    private var backdrop: some View {
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+            LinearGradient(
+                colors: [Color(red: 0.01, green: 0.10, blue: 0.12).opacity(0.55),
+                         Color.black.opacity(0.42)],
+                startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .contentShape(Rectangle())
+        .onTapGesture { close() }
     }
 
     private func panel(landscape: Bool) -> some View {
@@ -215,7 +240,9 @@ struct NativeSettingsView: View {
 
     private func close() {
         bridge.haptic()
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+        // 关闭比打开稍快、少回弹，干脆利落；遮罩淡出与面板
+        // 缩小下沉同步进行。
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) {
             bridge.presented = false
         }
     }

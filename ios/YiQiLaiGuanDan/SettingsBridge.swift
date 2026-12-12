@@ -97,7 +97,11 @@ final class GameSettingsBridge: NSObject, ObservableObject, WKScriptMessageHandl
             self.fps = dict["fps"] as? Bool ?? false
             self.vib = dict["vib"] as? Bool ?? true
             self.scale = min(130, max(70, dict["scale"] as? Double ?? 100))
-            self.presented = true
+            // 打开动画：遮罩平滑淡入，面板弹性缩放+上浮（spring
+            // 带轻微回弹），与关闭动画成对。
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) {
+                self.presented = true
+            }
             self.haptic()
         }
     }
