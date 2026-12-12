@@ -48,14 +48,13 @@ struct TableView: View {
             let handTop = h - 4 - bottomBarH - handH
 
             // 操作组默认位置与拖动钳制（始终留在安全区内）。
-            // v2.0.30：己方倒计时与提示/不出/出牌统一成一个
-            // 操作组（倒计时在按钮排左侧同一行），按参考视频
-            // 在面前居中偏右；拖动手柄拖动时整组一起移动，
+            // v2.0.31：操作组按参考图顺序居中一行
+            // （不出-倒计时-提示-出牌）；拖动手柄拖动时整组一起移动，
             // 松手保存位置（UserDefaults 持久化），下一局/
             // 重开/杀掉重启都恢复，默认位置仅首次使用。
             let actionHalfW: CGFloat = 186 * scaleFactor
             let actionDefault = CGPoint(
-                x: landscape ? w / 2 + 58 : w / 2,
+                x: w / 2,
                 y: landscape ? handTop - (vm.grouped ? 84 : 52)
                              : handTop - 152)
 
@@ -75,10 +74,12 @@ struct TableView: View {
                 // 四家座位（左右徽章离开岛与边缘）
                 // 图层秩序（v2.0.27）：头像/倒计时/按钮/气泡永远
                 // 在手牌列之上，理牌列再高也不盖住它们
+                // 头像位置按参考图（v2.0.31）：对家顶中、
+                // 左家左中、右家右中；己方头像进左下角底部栏
+                // （见 bottomControls），不再悬在手牌左上方。
                 seatBadge(seat: 2).position(x: w / 2, y: 34).zIndex(40)
                 seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34).zIndex(40)
                 seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34).zIndex(40)
-                seatBadge(seat: 0).position(x: margin + 56, y: handTop - 34).zIndex(40)
 
                 // 气泡与各座位最近出牌：发牌期间整组不进视图树，
                 // 徽章计数低频更新触发重排时牌桌足够轻（v2.0.8 防掉帧）
@@ -89,7 +90,7 @@ struct TableView: View {
                     bubbleView(seat: 2).position(x: w / 2 + 122, y: 84).zIndex(45)
                     bubbleView(seat: 1).position(x: margin + 140, y: h * 0.34 - 44).zIndex(45)
                     bubbleView(seat: 3).position(x: w - margin - 140, y: h * 0.34 - 44).zIndex(45)
-                    bubbleView(seat: 0).position(x: margin + 242, y: handTop - 34).zIndex(45)
+                    bubbleView(seat: 0).position(x: margin + 118, y: handTop - 22).zIndex(45)
 
                     playedZone(seat: 2).position(x: w / 2, y: h * 0.31).zIndex(10)
                     playedZone(seat: 1).position(x: w * 0.29, y: h * 0.38).zIndex(10)
@@ -100,12 +101,15 @@ struct TableView: View {
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
-                    // 中央提示移左上（v2.0.30，Hayden 要求）：
-                    // 级牌信息框下方左上空区，不再压中央出牌区/
-                    // 操作组倒计时与按钮。左家徽章在 h*0.34，
-                    // 气泡高约 52，中心 y=124 与其拉开。
-                    messagePill
-                        .position(x: margin + 118, y: 124)
+                    // 播报栏（v2.0.31，Hayden 要求）：左侧顶部
+                    // 留白位置——横屏放在级牌框右侧、左家头像
+                    // 上方的顶部空白带（宽 176 收窄排版），不重叠
+                    // 级牌框/帧率（左上）/左家头像/对家徽章；
+                    // 竖屏放级牌框下方。双层金边样式保持。
+                    messagePill(width: landscape ? 176 : 224)
+                        .position(x: landscape ? margin + 270
+                                               : margin + 118,
+                                  y: landscape ? 62 : 124)
                         .zIndex(80)
                 }
 
@@ -149,7 +153,8 @@ struct TableView: View {
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .zIndex(55)
 
-                    bottomControls
+                    bottomControls(width: w)
+                        .frame(width: w, height: bottomBarH)
                         .position(x: w / 2, y: h - bottomBarH / 2)
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
@@ -353,11 +358,11 @@ struct TableView: View {
         .buttonStyle(NavyGoldButtonStyle())
     }
 
-    /// 中央提示气泡（v2.0.30 移左上 + 精美边框）：深蓝
+    /// 播报栏（v2.0.31 左侧顶部留白 + 精美边框）：深蓝
     /// 渐变底、双层金边（外粗内细）、圆角、微光阴影，
     /// 左侧小喇叭金标；固定宽 224 左对齐排版，长句整齐
     /// 折两行不难看。位置在级牌框下方左上空区。
-    private var messagePill: some View {
+    private func messagePill(width: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 7) {
             Image(systemName: "megaphone.fill")
                 .font(.system(size: 11, weight: .bold))
@@ -372,7 +377,7 @@ struct TableView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .frame(width: 224, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .background(
             LinearGradient(colors: [Theme.navyLight.opacity(0.92),
                                     Theme.navyDeep.opacity(0.94)],
@@ -409,7 +414,7 @@ struct TableView: View {
         return i < labels.count ? labels[i] : nil
     }
 
-    private func seatBadge(seat: Int) -> some View {
+    private func seatBadge(seat: Int, compact: Bool = false) -> some View {
         let isCurrent = vm.phase == .playing && vm.currentSeat == seat
         let isOurs = seat == 0 || seat == 2
         let name = seatName(seat)
@@ -430,7 +435,8 @@ struct TableView: View {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: 42, height: 42)
+                        .frame(width: compact ? 34 : 42,
+                               height: compact ? 34 : 42)
                         .clipShape(Circle())
                 } else {
                     Text(String(name.prefix(1)))
@@ -439,7 +445,7 @@ struct TableView: View {
                                                 : Theme.cream)
                 }
             }
-            .frame(width: 42, height: 42)
+            .frame(width: compact ? 34 : 42, height: compact ? 34 : 42)
             .overlay(Circle().strokeBorder(
                 isCurrent ? Theme.goldLight : Theme.gold.opacity(0.6),
                 lineWidth: isCurrent ? 3 : 1.4))
@@ -474,8 +480,8 @@ struct TableView: View {
                 }
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
+        .padding(.horizontal, compact ? 7 : 9)
+        .padding(.vertical, compact ? 4 : 6)
         .background(Color.black.opacity(isCurrent ? 0.42 : 0.30),
                     in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14)
@@ -609,43 +615,46 @@ struct TableView: View {
         .onTapGesture { }
     }
 
-    /// 底部栏（v2.0.28）：托管/理牌（还原）/四花色按钮
-    /// 横排居中做到底部栏（原左侧中部一行整体下移，
-    /// 托管一并并入底栏，左侧只留头像与倒计时）。
-    private var bottomControls: some View {
-        HStack(spacing: 8) {
-            Button {
-                SoundManager.shared.click()
-                vm.setTrustee(!vm.trustee)
-            } label: {
-                Text(vm.trustee ? "恢复" : "托管")
-                    .font(.system(size: 14.5, weight: .bold))
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 8)
+    /// 底部栏（v2.0.31 按参考图）：左下己方头像，花色图标
+    /// 底部中央一排，托管+理牌/还原在底部右侧。底栏在手牌
+    /// 下方净空不挡牌；己方头像紧凑徽章进底栏（真人头像+
+    /// 「你」+剩张数，当前回合金边/警报灯保持）。
+    private func bottomControls(width: CGFloat) -> some View {
+        ZStack {
+            // 花色按钮底部中央（真居中，不受左右宽度影响）
+            HStack(spacing: 8) {
+                ForEach(0..<4, id: \.self) { suit in
+                    suitButton(suit: suit)
+                }
             }
-            .buttonStyle(NavyGoldButtonStyle(prominent: vm.trustee))
+            HStack(spacing: 8) {
+                seatBadge(seat: 0, compact: true)
+                Spacer()
+                Button {
+                    SoundManager.shared.click()
+                    vm.setTrustee(!vm.trustee)
+                } label: {
+                    Text(vm.trustee ? "恢复" : "托管")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(NavyGoldButtonStyle(prominent: vm.trustee))
 
-            Button {
-                SoundManager.shared.click()
-                vm.sortToggle()
-            } label: {
-                Text(vm.grouped ? "还原" : "理牌")
-                    .font(.system(size: 14.5, weight: .bold))
-                    .padding(.horizontal, 15)
-                    .padding(.vertical, 8)
+                Button {
+                    SoundManager.shared.click()
+                    vm.sortToggle()
+                } label: {
+                    Text(vm.grouped ? "还原" : "理牌")
+                        .font(.system(size: 14.5, weight: .bold))
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(NavyGoldButtonStyle())
             }
-            .buttonStyle(NavyGoldButtonStyle())
-
-            Rectangle()
-                .fill(Theme.gold.opacity(0.35))
-                .frame(width: 1, height: 24)
-
-            // 花色按钮：一键选取该花色同花顺；有同花顺彩色亮起、
-            // 没有灰色（v2.0.22，参考天天爱掼蛋）
-            ForEach(0..<4, id: \.self) { suit in
-                suitButton(suit: suit)
-            }
+            .padding(.horizontal, 12)
         }
+        .frame(width: width)
     }
 
     private func suitButton(suit: Int) -> some View {
@@ -781,12 +790,10 @@ struct TableView: View {
             ? myHand.map { [$0] } : vm.groupedGroups
         let cols = max(groups.count, 1)
         let cardH = cardW * 1.42
-        // 左侧净空（v2.0.27）：横屏时牌列区从 x=196 起，
-        // 给自己头像（右缘约 124）+ 倒计时（右缘约 184）
-        // 预留净空，牌列靠拢居中于净空右侧区域，
-        // 不侵入头像/倒计时区；列太多时靠收间距/叠列塞进
-        // 该区域，实在塞不下才向左溢出（图层仍在 UI 之下）。
-        let leftReserve: CGFloat = width > 600 ? 196 : 12
+        // v2.0.31：己方头像已进左下底部栏、己方倒计时在
+        // 操作组内，牌列区不再需要左侧净空，整排靠拢居中
+        // 于全宽；列高封顶与图层秩序不变，不挡头像/倒计时。
+        let leftReserve: CGFloat = 12
         let avail = width - 12 - leftReserve
         // 列间距（v2.0.23，Hayden 要求理牌后牌都靠一起）：
         // 列与列紧贴（固定小间距 3）整排居中，不再分散铺满
@@ -1452,8 +1459,8 @@ private struct ClockRingView: View {
     }
 }
 
-/// 操作组（倒计时 + 提示/不出/出牌 + 拖动手柄，v2.0.30
-/// 统一）：己方倒计时在按钮排左侧同一行，拖手柄整组一起
+/// 操作组（不出-倒计时-提示-出牌 + 拖动手柄，v2.0.31
+/// 按参考图居中一行）：拖手柄整组一起
 /// 移动；拖动位置持久记忆（AppStorage，松手保存，下一局/
 /// 重开/杀掉重启恢复，默认位置仅首次使用）。独立视图
 /// （v2.0.18）：拖动只更新本视图 offset，不重建整桌。
@@ -1491,10 +1498,12 @@ private struct ActionClusterView: View, Equatable {
     var onPass: () -> Void
     var onPlay: () -> Void
 
-    // 拖动位置记忆（v2.0.30）：新键与旧按钮排位置分开，
-    // 首次为默认位置，拖过后松手保存，持久恢复。
-    @AppStorage("actionGroupOffsetX") private var savedOffsetX: Double = 0
-    @AppStorage("actionGroupOffsetY") private var savedOffsetY: Double = 0
+    // 拖动位置记忆：v2.0.31 操作组顺序/默认位置按参考图
+    // 改为居中（不出-倒计时-提示-出牌），换新键避免旧保存
+    // 偏移把新默认位置带偏；首次居中，拖过后松手保存，
+    // 下一局/重开/重启持久恢复。
+    @AppStorage("actionGroupOffsetX2") private var savedOffsetX: Double = 0
+    @AppStorage("actionGroupOffsetY2") private var savedOffsetY: Double = 0
     @State private var drag: CGSize = .zero
     @State private var isDragging = false
 
@@ -1551,10 +1560,13 @@ private struct ActionClusterView: View, Equatable {
                             isDragging = false
                         }
                     })
+            // 操作组顺序按参考图（v2.0.31）：不出-倒计时-
+            // 提示-出牌居中一行。倒计时槽位常驻占位，己方
+            // 回合显示圆环，AI 回合留空，按钮位置不跳动；
+            // 整组已 scaleEffect，圆环传 scaleFactor 1。
             HStack(spacing: 10) {
-                // 己方倒计时槽位（v2.0.30）：常驻占位，己方
-                // 回合显示圆环，AI 回合留空，按钮位置不跳动；
-                // 整组已 scaleEffect，圆环传 scaleFactor 1。
+                actionButton("不出", prominent: false,
+                             enabled: passEnabled) { onPass() }
                 ZStack {
                     if showClock {
                         ClockRingView(countdown: countdown,
@@ -1567,8 +1579,6 @@ private struct ActionClusterView: View, Equatable {
                 .animation(.easeInOut(duration: 0.25), value: showClock)
                 actionButton("提示", prominent: false,
                              enabled: hintEnabled) { onHint() }
-                actionButton("不出", prominent: false,
-                             enabled: passEnabled) { onPass() }
                 actionButton("出牌", prominent: true,
                              enabled: playEnabled) { onPlay() }
             }
