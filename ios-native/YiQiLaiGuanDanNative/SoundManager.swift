@@ -83,6 +83,50 @@ final class SoundManager: NSObject {
         playNoise(duration: 0.05, volume: 0.22, lowpass: 0.5)
     }
 
+    // 发牌专用音效：预合成缓存，快速连发时不反复生成 WAV。
+    // 嗖（牌飞出）+ 啪（落桌轻响），音量克制，遵守音效开关。
+    private var dealWhooshData: Data?
+    private var dealLandData: Data?
+
+    func dealWhoosh() {
+        guard sfxOn else { return }
+        if dealWhooshData == nil {
+            dealWhooshData = Self.makeNoiseData(duration: 0.11, volume: 0.13,
+                                                lowpass: 0.16)
+        }
+        if let data = dealWhooshData { play(data: data) }
+    }
+
+    func dealLand() {
+        guard sfxOn else { return }
+        if dealLandData == nil {
+            dealLandData = Self.makeNoiseData(duration: 0.045, volume: 0.12,
+                                              lowpass: 0.55)
+        }
+        if let data = dealLandData { play(data: data) }
+    }
+
+    private static func makeNoiseData(duration: Double, volume: Double,
+                                      lowpass: Double) -> Data {
+        let sampleRate = 22050.0
+        let len = Int(duration * sampleRate)
+        var samples = [Double](repeating: 0, count: len)
+        var last = 0.0
+        var seed: UInt64 = 0x9E3779B97F4A7C15
+        for n in 0..<len {
+            seed ^= seed << 13
+            seed ^= seed >> 7
+            seed ^= seed << 17
+            let white = Double(Int64(bitPattern: seed % 20001) - 10000) / 10000.0
+            last += lowpass * (white - last)
+            let t = Double(n) / sampleRate
+            let env = min(1.0, t / 0.012) * exp(-3.2 * t / duration)
+            samples[n] = last * env * 2.2
+        }
+        return wavData(samples: samples, sampleRate: Int(sampleRate),
+                       volume: volume)
+    }
+
     func haptic() {
         guard vibOn else { return }
         let gen = UIImpactFeedbackGenerator(style: .light)

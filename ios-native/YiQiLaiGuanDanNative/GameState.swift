@@ -36,6 +36,23 @@ import SwiftUI
 import Foundation
 
 enum GameMode { case quick, full }
+
+/// 发牌动画时序（v2.0.4，不可跳过，总时长约 2.8 秒）：
+/// 中央牌堆逐轮顺时针连发（每轮每家 2 张、共 14 轮）→ 自己手牌
+/// 理牌滑入定位 → 中央级牌提示 → 首出标记 → 进贡/开打倒计时。
+/// TableView 的 TimelineView 与本状态机共用同一组常量，保证画面与
+/// 状态切换严格同步（120Hz 下按真实时间插值，不写死帧率）。
+enum DealTiming {
+    static let startDelay = 0.14        // 牌堆出现后开始连发
+    static let emitInterval = 0.024     // 每 24ms 发一手（2 张）
+    static let flightDuration = 0.38    // 单张飞行时长
+    static let emissions = 56           // 14 轮 × 4 家
+    static let settleStart = 1.86       // 自己手牌开始理牌滑入
+    static let settleEnd = 2.18
+    static let levelStart = 2.14        // 中央级牌提示浮现
+    static let firstMarkStart = 2.48    // 首出标记出现
+    static let total = 2.82             // 播完自动衔接进贡/开打
+}
 enum Screen { case home, game }
 enum Phase { case idle, dealing, tribute, playing, settlement }
 
@@ -115,6 +132,9 @@ final class GameViewModel: ObservableObject {
     @Published var bombFx: String = ""                  // 炸弹/同花顺等特效文字，空=无
     @Published var bubble: [Int: String] = [:]          // 每座位气泡台词文字
     @Published var grouped: Bool = false                // 理牌分组模式开关
+    @Published var dealStartedAt: Date = Date()         // 本局发牌动画起点
+    @Published var dealtCounts: [Int] = [0, 0, 0, 0]    // 发牌中各家已落牌数
+    @Published var firstMarkSeat: Int = -1              // 首出标记座位（首手出/不出后消失）
 
     let settings: AppSettings
 
@@ -179,6 +199,11 @@ final class GameViewModel: ObservableObject {
 
     var levelText: String {
         return "打 \(rankText(roundLevel))"
+    }
+
+    /// 级牌点数文本（2...10/J/Q/K/A），级牌提示与比分框用。
+    var levelRankText: String {
+        return rankText(roundLevel)
     }
 
     private func rankText(_ r: Int) -> String {
@@ -250,6 +275,8 @@ final class GameViewModel: ObservableObject {
         dealWork?.cancel(); dealWork = nil
         trustee = false
         phase = .idle
+        firstMarkSeat = -1
+        dealtCounts = [0, 0, 0, 0]
         screen = .home
         selected = []
         bombFx = ""
@@ -318,15 +345,49 @@ final class GameViewModel: ObservableObject {
         pendingLeader = leader
         pendingNote = note
         currentSeat = leader
+        firstMarkSeat = leader
+        dealtCounts = [0, 0, 0, 0]
+        dealStartedAt = Date()
         phase = .dealing
         message = "发牌中…"
 
-        // 发牌约 1.2 秒，期间有发牌音效；UI 点按可调 skipDeal() 跳过
+        // 发牌动画不可跳过（Hayden 明确要求）：约 2.8 秒播完自动衔接
+        // 级牌提示/首出标记，之后才进贡或开打并启动倒计时。
+        // 声音与各家落牌计数按同一时序表调度，与画面飞行严格对齐；
+        // 音效节流到每轮一次（嗖+落桌轻响），音量克制、遵守音效开关。
         let token = gameToken
-        for i in 0..<4 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.3) { [weak self] in
-                guard let self = self, self.gameToken == token, self.phase == .dealing else { return }
-                SoundManager.shared.dealTick()
+        for emission in 0..<DealTiming.emissions {
+            let seat = emission % 4
+            let flightIndex = emission / 4
+            let pairCount = flightIndex < 13 ? 2 : 1
+            let emitAt = DealTiming.startDelay
+                + Double(emission) * DealTiming.emitInterval
+            let landAt = emitAt + DealTiming.flightDuration
+            if emission % 4 == 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + emitAt) { [weak self] in
+                    guard let self = self, self.gameToken == token,
+                          self.phase == .dealing else { return }
+                    SoundManager.shared.dealWhoosh()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + landAt) { [weak self] in
+                    guard let self = self, self.gameToken == token,
+                          self.phase == .dealing else { return }
+                    SoundManager.shared.dealLand()
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + landAt) { [weak self] in
+                guard let self = self, self.gameToken == token,
+                      self.phase == .dealing, seat < self.dealtCounts.count else { return }
+                self.dealtCounts[seat] = min(27, self.dealtCounts[seat] + pairCount)
+            }
+        }
+        // 理牌滑入与级牌提示各一声轻响
+        for at in [DealTiming.settleStart, DealTiming.levelStart,
+                   DealTiming.firstMarkStart] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + at) { [weak self] in
+                guard let self = self, self.gameToken == token,
+                      self.phase == .dealing else { return }
+                SoundManager.shared.dealLand()
             }
         }
         let work = DispatchWorkItem { [weak self] in
@@ -334,19 +395,13 @@ final class GameViewModel: ObservableObject {
             self.finishDeal()
         }
         dealWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
-    }
-
-    /// 跳过发牌动画（UI 点按发牌层时调用）。
-    func skipDeal() {
-        guard phase == .dealing else { return }
-        dealWork?.cancel()
-        dealWork = nil
-        finishDeal()
+        DispatchQueue.main.asyncAfter(deadline: .now() + DealTiming.total,
+                                      execute: work)
     }
 
     private func finishDeal() {
         guard phase == .dealing else { return }
+        dealtCounts = hands.map { $0.count }
         let leader = pendingLeader
         let note = pendingNote
         message = (note.isEmpty ? "" : note + " · ")
@@ -589,6 +644,7 @@ final class GameViewModel: ObservableObject {
 
     private func doPlay(seat: Int, cards: [Card]) {
         guard phase == .playing, let info = Rules.analyze(cards, level: roundLevel) else { return }
+        firstMarkSeat = -1
         stopCountdown()
         aiWork?.cancel(); aiWork = nil
 
@@ -686,6 +742,7 @@ final class GameViewModel: ObservableObject {
 
     private func doPass(seat: Int) {
         guard phase == .playing, let last = lastPlay, last.seat != seat else { return }
+        firstMarkSeat = -1
         stopCountdown()
         aiWork?.cancel(); aiWork = nil
         recordSeq += 1
