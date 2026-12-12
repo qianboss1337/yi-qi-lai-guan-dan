@@ -43,9 +43,13 @@ struct TableView: View {
 
             // 操作按钮排默认位置与拖动钳制（始终留在安全区内）
             let actionHalfW: CGFloat = 152 * scaleFactor
-            let actionDefault = CGPoint(x: w - margin - actionHalfW,
-                                        y: landscape ? handTop - 52
-                                                     : handTop - 152)
+            // 参考天天爱掼蛋比例（v2.0.27）：理牌后按钮排在
+            // 牌列上方右侧（默认位置上移），不被牌列挡；
+            // 用户拖动保存的位置仍优先（offset 叠加）。
+            let actionDefault = CGPoint(
+                x: w - margin - actionHalfW,
+                y: landscape ? handTop - (vm.grouped ? 84 : 52)
+                             : handTop - 152)
 
             ZStack {
                 background
@@ -768,7 +772,7 @@ struct TableView: View {
         }
         let groupWidths = groups.map { _ in cardW }
         // 纵向叠放步距自适应压缩（v2.0.27 列高封顶）：
-        // 理想步距约 0.46 倍牌宽（露点数+花色角标）；
+        // 理想步距约 0.40 倍牌宽（参考视频列内紧凑只露点数）；
         // 最高列（含选中上移 8）顶部封顶在手牌区顶下 4
         // （即 handTop-50，托管按钮行下沿之下），张数越多
         // 步距越小（5 张约 24、6 张约 19、7 张约 16，
@@ -776,7 +780,7 @@ struct TableView: View {
         let maxCount = groups.map { $0.count }.max() ?? 1
         let bottomY = handH - 6
         let raise: CGFloat = 8
-        var stepY: CGFloat = cardW * 0.46
+        var stepY: CGFloat = cardW * 0.40
         if maxCount > 1 {
             let capH = handH - 10 - raise
             stepY = min(stepY, (capH - cardH) / CGFloat(maxCount - 1))
