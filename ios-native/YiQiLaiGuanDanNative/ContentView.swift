@@ -21,6 +21,9 @@ struct ContentView: View {
         GeometryReader { geo in
             let landscape = geo.size.width > geo.size.height
             ZStack {
+                // 根底色铺满物理屏幕：旋转过渡露出边缘也是深蓝，
+                // 不闪白边（v2.0.15）
+                Theme.navyDeep.ignoresSafeArea()
                 if vm.screen == .home {
                     HomeView(vm: vm,
                              onRules: { showRules = true },
@@ -78,6 +81,7 @@ struct ContentView: View {
                 }
             }
             .onChange(of: landscape) { _, isLandscape in
+                AppDelegate.paintWindowBackgrounds()
                 if isLandscape {
                     withAnimation(.easeInOut(duration: 0.3)) {
                         seenLandscape = true

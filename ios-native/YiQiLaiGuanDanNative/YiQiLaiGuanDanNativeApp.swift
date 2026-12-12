@@ -21,6 +21,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         AppDelegate.orientationLock
     }
 
+    /// 窗口底色统一游戏深蓝（v2.0.15 修横屏闪白边）：旋转过渡时
+    /// 系统会露出 UIWindow/根视图底色，默认白色就会在四周闪出
+    /// 白/灰边框。窗口与根视图都涂深蓝，旋转全程无白闪。
+    static func paintWindowBackgrounds() {
+        let navy = UIColor(red: 0.02, green: 0.05, blue: 0.12, alpha: 1)
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.backgroundColor = navy
+                window.rootViewController?.view.backgroundColor = navy
+            }
+        }
+    }
+
     /// 转到横屏后调用：锁定横屏并通知系统刷新支持方向。
     /// 左右横屏都允许，灵动岛在左或右都能玩。
     static func lockLandscape() {
@@ -54,6 +68,7 @@ struct YiQiLaiGuanDanNativeApp: App {
         WindowGroup {
             ContentView(vm: vm)
                 .onAppear {
+                    AppDelegate.paintWindowBackgrounds()
                     SoundManager.shared.settings = vm.settings
                     SoundManager.shared.setBGM(vm.settings.bgm)
                     // 预热发牌音效播放器池，避免发牌时主线程新建播放器掉帧
