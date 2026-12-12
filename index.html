@@ -786,7 +786,7 @@
       .rg-sub{ margin:.7rem 0 0; font-size:.92rem; font-weight:700; letter-spacing:.2em; padding-left:.2em; color:#9fd8cb; text-shadow:0 2px 8px rgba(0,0,0,.6); }
       @media (prefers-reduced-motion: reduce){ .rg-phone,.rg-arc,.rg-title,.rg-inner{ animation:none !important; } .rg-phone{ transform:rotate(-45deg); } }
 
-      /* ---------- Apple Liquid Glass buttons (v1.1.1) ----------
+      /* ---------- Apple Liquid Glass buttons (v1.1.2) ----------
          A faithful take on Apple's Liquid Glass material (iOS 26),
          replacing the plain frosted blur of v1.1.0. Four things make
          it read as real glass rather than frosted plastic:
@@ -809,9 +809,11 @@
             across the glass as you press and slide, the way light
             moves over real glass when you tilt it. The spot rides at
             z-index:-1: over the tint, under the label.
-         4. LIQUID PRESS — pressing squashes the button fast, the
-            release settles with a spring overshoot, and the specular
-            spot flares while the glass is held (.lg-on).
+         4. LIQUID PRESS — the press from Apple's switch (v1.1.2,
+            matched to the reference clip): the glass does not dip,
+            it SWELLS past its own outline like a liquid blob escaping
+            its track, leans toward the finger while held, and snaps
+            back through a jelly wobble on release (.lg-on / .lg-pop).
          The old periodic shine sweeps on .hbtn / .mode-btn retire —
          real glass does not sweep itself, it answers the light —
          their ::after slots are reset below and reused for the rim.
@@ -832,7 +834,7 @@
           inset 0 -12px 18px -12px rgba(255,255,255,.16),
           0 12px 30px rgba(0,18,14,.30),
           0 2px 8px rgba(0,18,14,.20);
-        transition:transform .5s cubic-bezier(.3,1.6,.4,1), box-shadow .25s ease, filter .2s ease, background .2s ease, color .15s ease;
+        transition:transform .5s cubic-bezier(.3,1.6,.4,1), border-radius .35s ease, box-shadow .25s ease, filter .2s ease, background .2s ease, color .15s ease;
       }
       /* lensing layer: only under html.lg-refract, which the probe
          sets solely where an SVG backdrop filter actually applies —
@@ -888,21 +890,63 @@
       .bar-btn.trustee.on{ background:linear-gradient(155deg, rgba(255,240,170,.8), rgba(245,185,33,.64) 55%, rgba(217,147,13,.68)); color:#5a3800; border-color:rgba(255,246,200,.8); box-shadow:inset 0 1px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px rgba(0,18,14,.28), 0 0 18px rgba(245,185,33,.5); text-shadow:0 1px 0 rgba(255,255,255,.35); }
       .modal-x{ overflow:hidden; background:linear-gradient(155deg, rgba(90,115,190,.42), rgba(16,28,64,.5) 58%, rgba(8,14,34,.56)); border-color:rgba(232,201,106,.65); }
       .modal .btn{ overflow:hidden; }
-      /* --- liquid press: a fast squash going down, a spring settle
-         coming back up, and the glass brightens while it is held --- */
+      /* --- liquid press (v1.1.2): the press from Apple's switch,
+         matched to the reference clip. The glass does NOT dip — on
+         contact it SWELLS past its own outline like a liquid blob
+         escaping its track: taller than it is wide (per-class
+         --lg-swx/--lg-swy), corners rounding toward a capsule, the
+         specular spot flaring, a deeper shadow as it lifts off the
+         surface. While held it leans a few px toward the finger
+         (--lg-dx/--lg-dy, fed by the tracker) the way the switch
+         thumb stretches toward a drag. On release the tracker adds
+         .lg-pop: a jelly snap-back — squash under 1, overshoot,
+         settle — instead of a plain ease home. :active carries the
+         same swell for keyboard / non-pointer presses, where the
+         base spring transition does the settling. --- */
       @media (hover:hover){
         .btn:not(:disabled):hover,.hbtn:hover,.mode-btn:hover,.minor-btn:hover,.suit-btn:hover,.bar-btn:hover,.set-toggle:hover,.modal-x:hover{ filter:brightness(1.09) saturate(1.06); }
       }
-      .btn:not(:disabled):active,.bar-btn:active,.minor-btn:active,.set-toggle:active,.hbtn:active,.mode-btn:active,.suit-btn:active,.modal-x:active{ transition-duration:.12s,.12s,.12s,.12s,.12s; filter:brightness(1.1) saturate(1.05); }
-      .btn:not(:disabled):active,.bar-btn:active,.minor-btn:active,.set-toggle:active{ transform:scale(.95); box-shadow:inset 0 1px 1px rgba(255,255,255,.6), inset 0 -1px 1px rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.07), inset 0 14px 20px -14px rgba(255,255,255,.4), 0 4px 14px rgba(0,18,14,.26), 0 1px 4px rgba(0,18,14,.2); }
-      .hbtn:active{ transform:scale(.93); }
-      .mode-btn:active{ transform:scale(.97); }
-      .suit-btn:active{ transform:scale(.9); }
-      .modal-x:active{ transform:scale(.88); }
+      .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x{ --lg-swx:1.14; --lg-swy:1.30; }
+      .hbtn{ --lg-swx:1.22; --lg-swy:1.44; }
+      .mode-btn{ --lg-swx:1.06; --lg-swy:1.13; }
+      .minor-btn{ --lg-swx:1.13; --lg-swy:1.28; }
+      .suit-btn{ --lg-swx:1.26; --lg-swy:1.40; }
+      .modal-x{ --lg-swx:1.28; --lg-swy:1.44; }
+      .btn:not(:disabled):active,.btn:not(:disabled).lg-on,
+      .bar-btn:active,.bar-btn.lg-on,
+      .minor-btn:active,.minor-btn.lg-on,
+      .set-toggle:active,.set-toggle.lg-on,
+      .hbtn:active,.hbtn.lg-on,
+      .mode-btn:active,.mode-btn.lg-on,
+      .suit-btn:active,.suit-btn.lg-on,
+      .modal-x:active,.modal-x.lg-on{
+        transform:translate(var(--lg-dx,0px), var(--lg-dy,0px)) scale(var(--lg-swx), var(--lg-swy));
+        filter:brightness(1.14) saturate(1.08);
+        box-shadow:
+          inset 0 1px 1px rgba(255,255,255,.85),
+          inset 0 -1px 1px rgba(255,255,255,.2),
+          inset 0 0 0 1px rgba(255,255,255,.1),
+          inset 0 18px 24px -14px rgba(255,255,255,.55),
+          0 20px 42px rgba(0,18,14,.38),
+          0 4px 14px rgba(0,18,14,.24);
+        z-index:8;
+        transition:transform .17s ease-out, border-radius .25s ease, box-shadow .2s ease, filter .15s ease;
+      }
+      .mode-btn:active,.mode-btn.lg-on{ border-radius:2.1rem; }
+      @keyframes lg-pop{
+        0%{ transform:translate(0px,0px) scale(var(--lg-swx,1.14), var(--lg-swy,1.3)); }
+        36%{ transform:translate(0px,0px) scale(.93,.87); }
+        57%{ transform:translate(0px,0px) scale(1.05,1.075); }
+        76%{ transform:translate(0px,0px) scale(.982,.972); }
+        100%{ transform:translate(0px,0px) scale(1,1); }
+      }
+      .btn.lg-pop,.hbtn.lg-pop,.mode-btn.lg-pop,.minor-btn.lg-pop,.suit-btn.lg-pop,.bar-btn.lg-pop,.set-toggle.lg-pop,.modal-x.lg-pop{ animation:lg-pop .55s ease-out; z-index:8; }
       .btn:disabled{ -webkit-backdrop-filter:blur(8px) saturate(140%); backdrop-filter:blur(8px) saturate(140%); filter:saturate(.65) brightness(.97); }
       @media (prefers-reduced-motion: reduce){
         .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x,
         .btn::before,.hbtn::before,.mode-btn::before,.minor-btn::before,.suit-btn::before,.bar-btn::before,.set-toggle::before,.modal-x::before{ transition:none; }
+        .btn.lg-pop,.hbtn.lg-pop,.mode-btn.lg-pop,.minor-btn.lg-pop,.suit-btn.lg-pop,.bar-btn.lg-pop,.set-toggle.lg-pop,.modal-x.lg-pop{ animation:none; }
+        .btn:not(:disabled):active,.btn:not(:disabled).lg-on,.bar-btn:active,.bar-btn.lg-on,.minor-btn:active,.minor-btn.lg-on,.set-toggle:active,.set-toggle.lg-on,.hbtn:active,.hbtn.lg-on,.mode-btn:active,.mode-btn.lg-on,.suit-btn:active,.suit-btn.lg-on,.modal-x:active,.modal-x.lg-on{ transform:scale(1.04); }
       }
       @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
         .btn{ background:linear-gradient(180deg,#2fbfa5,#0d8567); }
@@ -1072,7 +1116,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.1.1">v1.1.1</div>
+      <div class="home-version" aria-label="游戏版本 v1.1.2">v1.1.2</div>
     </div>
 
     <!-- rotate gate: forced landscape. Shown by the CSS orientation
@@ -3991,15 +4035,19 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
        covers the table again, and rotating back to landscape returns to
        the same untouched game state. */
 
-    /* ---- Apple Liquid Glass: live specular highlight + lensing probe ----
-       Two jobs. (1) The specular spot on every glass button follows the
-       finger / cursor: delegated pointer handlers keep --lgx/--lgy set
-       to the contact point (as % of the button box) on whichever glass
-       button is under the pointer, and .lg-on flares the spot while
-       the button is held — the highlight flows across the glass as you
-       press and slide, like light moving over a real lens. Buttons are
-       static DOM, so delegation covers every current and future one,
-       including the settings-preview replicas. (2) The lensing probe:
+    /* ---- Apple Liquid Glass: live specular highlight, liquid press,
+       lensing probe ----
+       Three jobs. (1) The specular spot on every glass button follows
+       the finger / cursor: delegated pointer handlers keep --lgx/--lgy
+       set to the contact point (as % of the button box) on whichever
+       glass button is under the pointer, and .lg-on flares the spot
+       while the button is held — the highlight flows across the glass
+       as you press and slide, like light moving over a real lens.
+       Buttons are static DOM, so delegation covers every current and
+       future one, including the settings-preview replicas. (2) The
+       liquid press: .lg-on swells the held button past its outline,
+       the lean vars stretch it toward the finger, and .lg-pop runs
+       the jelly snap-back on release. (3) The lensing probe:
        html.lg-refract is added only when this engine actually accepts
        an SVG filter reference in backdrop-filter, so Safari (blur
        fallback) never touches the displacement path. */
@@ -4017,20 +4065,61 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
         el.style.setProperty('--lgx', (((x - r.left) / r.width) * 100).toFixed(1) + '%');
         el.style.setProperty('--lgy', (((y - r.top) / r.height) * 100).toFixed(1) + '%');
       }
+      /* the liquid press, matched to the reference clip: while a
+         glass button is held it leans and stretches a few px toward
+         the finger (--lg-dx/--lg-dy), the way the switch thumb
+         stretches toward a drag; on release it trades .lg-on for
+         .lg-pop, the jelly snap-back keyframes, cleaned up on
+         animationend (or by the fallback timer if the element
+         vanishes mid-wobble). The press is tracked by element +
+         pointerId, so sliding off the button before letting go
+         still settles the right button. */
+      var pressEl = null, pressId = null, pressT = null;
+      function lean(el, x, y){
+        var r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        var nx = Math.max(-1, Math.min(1, ((x - r.left) / r.width - .5) * 2));
+        var ny = Math.max(-1, Math.min(1, ((y - r.top) / r.height - .5) * 2));
+        el.style.setProperty('--lg-dx', (nx * 7).toFixed(1) + 'px');
+        el.style.setProperty('--lg-dy', (ny * 5).toFixed(1) + 'px');
+      }
+      function endPress(){
+        if (!pressEl) return;
+        var el = pressEl;
+        pressEl = null; pressId = null;
+        el.classList.remove('lg-on');
+        el.style.setProperty('--lg-dx', '0px');
+        el.style.setProperty('--lg-dy', '0px');
+        el.classList.add('lg-pop');
+        if (pressT) clearTimeout(pressT);
+        pressT = setTimeout(function(){ el.classList.remove('lg-pop'); }, 700);
+      }
       document.addEventListener('pointermove', function(e){
         var el = glassAt(e.target);
         if (el) aim(el, e.clientX, e.clientY);
+        if (pressEl && e.pointerId === pressId) lean(pressEl, e.clientX, e.clientY);
       }, { passive:true });
       document.addEventListener('pointerdown', function(e){
         var el = glassAt(e.target);
-        if (el){ aim(el, e.clientX, e.clientY); el.classList.add('lg-on'); }
+        if (el && !el.disabled){
+          if (pressEl && pressEl !== el) endPress();
+          aim(el, e.clientX, e.clientY);
+          el.classList.remove('lg-pop');
+          el.classList.add('lg-on');
+          pressEl = el; pressId = e.pointerId;
+          lean(el, e.clientX, e.clientY);
+        }
       }, { passive:true });
       function release(e){
-        var el = glassAt(e.target);
-        if (el) el.classList.remove('lg-on');
+        if (pressEl && (e.pointerId === undefined || e.pointerId === pressId)) endPress();
       }
       document.addEventListener('pointerup', release, { passive:true });
       document.addEventListener('pointercancel', release, { passive:true });
+      window.addEventListener('blur', endPress);
+      document.addEventListener('animationend', function(e){
+        var t = e.target;
+        if (t && t.classList && t.classList.contains('lg-pop')) t.classList.remove('lg-pop');
+      });
     })();
 
     showHome(null);
