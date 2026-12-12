@@ -109,7 +109,7 @@ struct TableView: View {
 
                 if vm.phase == .playing {
                     clockView.position(clockPosition(w: w, h: h, handTop: handTop))
-                        .zIndex(50)
+                        .zIndex(65)
                 }
 
                 // 操作区与真实手牌始终在视图树里，发牌期间仅透明+
@@ -471,19 +471,22 @@ struct TableView: View {
         }
     }
 
-    /// 倒计时圆环锚点（v2.0.18 按截图重新锚定，四人统一大小）：
-    /// 以前对家圆环在徽章正下方、自己圆环在中央出牌区，
-    /// 两处都压徽章/打出的牌。现在统一贴在当前玩家徽章的
-    /// 内侧空位：对家在徽章左侧同一行，左右家在徽章内侧
-    /// 同一行（气泡在上方、出牌区再往内），自己在徽章右侧
-    /// 同一行（气泡已右移让位）。四处都不压头像徽章、打出
-    /// 的牌、消息气泡、首出标记和按钮。
+    /// 倒计时圆环锚点（v2.0.29 按天天爱掼蛋参考视频校准）：
+    /// 视频里自己回合闹钟在面前居中、操作按钮排一线（不出与
+    /// 提示之间，约屏宽 42% 处），不在左下头像旁。照此：
+    /// 自己回合圆环移到面前居中偏左的操作线（x≈0.42w、
+    /// y=handTop-54），在理牌列之上、不挡头像/手牌，按钮排
+    /// 默认在右侧不重叠（用户拖按钮排过来时圆环图层在按钮
+    /// 之下不抢触摸）；三位 AI 回合贴各自头像徽章内侧同一行
+    /// （对家徽章左侧、左右家徽章内侧，气泡在上方、出牌区
+    /// 再往内），不压头像/打出的牌/气泡/首出标记。四人统一
+    /// 大小，样式深蓝金边圆环、最后 5 秒变红不变。
     private func clockPosition(w: CGFloat, h: CGFloat, handTop: CGFloat) -> CGPoint {
         switch vm.currentSeat {
-        case 1: return CGPoint(x: 158, y: h * 0.34 + 4)
-        case 2: return CGPoint(x: w / 2 - 94, y: 34)
-        case 3: return CGPoint(x: w - 158, y: h * 0.34 + 4)
-        default: return CGPoint(x: 158, y: handTop - 34)
+        case 1: return CGPoint(x: 154, y: h * 0.34 + 4)
+        case 2: return CGPoint(x: w / 2 - 92, y: 34)
+        case 3: return CGPoint(x: w - 154, y: h * 0.34 + 4)
+        default: return CGPoint(x: w * 0.42, y: handTop - 54)
         }
     }
 
