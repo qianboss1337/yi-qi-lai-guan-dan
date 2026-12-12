@@ -35,8 +35,10 @@ struct LaunchView: View {
             let w = geo.size.width
             let h = geo.size.height
             let landscape = w > h
+            // 竖屏扇形收窄（v2.0.16）：牌宽/展开步距/旋转角都
+            // 小于横屏，两端大小王完整可见不被屏幕边缘裁切
             let cardW: CGFloat = landscape ? min(86, w * 0.115)
-                                           : min(74, w * 0.19)
+                                           : min(62, w * 0.155)
             let cardH = cardW * 1.42
             let fanY = h * (landscape ? 0.37 : 0.38)
 
@@ -66,11 +68,15 @@ struct LaunchView: View {
                                      isRed: card.red, joker: card.joker,
                                      width: cardW,
                                      selected: card.joker != 0)
-                            .rotationEffect(.degrees(Double(spread) * 13 * p),
-                                            anchor: .bottom)
+                            .rotationEffect(
+                                .degrees(Double(spread)
+                                         * (landscape ? 13 : 10) * p),
+                                anchor: .bottom)
                             .scaleEffect(0.55 + 0.45 * p)
                             .opacity(clamp01((t - delay) / 0.3))
-                            .position(x: w / 2 + spread * cardW * 0.60 * CGFloat(p),
+                            .position(x: w / 2 + spread * cardW
+                                          * (landscape ? 0.60 : 0.52)
+                                          * CGFloat(p),
                                       y: fanY + abs(spread) * abs(spread) * 3.2
                                           + (1 - CGFloat(p)) * 96)
                     }
@@ -91,7 +97,7 @@ struct LaunchView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.cream.opacity(0.45))
                             .opacity(clamp01((t - 0.9) / 0.5))
-                        Text("v2.0.15")
+                        Text("v2.0.16")
                             .font(.system(size: 13, weight: .semibold,
                                           design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))

@@ -1,19 +1,34 @@
 import SwiftUI
 import UIKit
 
-/// 动态方向锁定：
-/// - 启动时允许竖屏 + 左右横屏（竖屏首次打开播启动动画 + 旋转提示）；
+/// 动态方向锁定（v2.0.16 按 Hayden 要求调整启动流程）：
+/// - 启动动画期间锁定竖屏：即使横屏打开、或动画期间转手机，
+///   界面都保持竖屏把动画完整播完（点按跳过则跳过后解锁）；
+/// - 动画播完/跳过后解除竖屏锁定，显示旋转提示；
 /// - 一旦转到横屏进入游戏，立即锁定左右横屏，之后旋转手机
 ///   不再切回竖屏（首页/对局/设置/规则/结算全程横屏，
 ///   切后台回来仍锁定；杀掉 App 重开则重新走首次流程）。
 /// Info.plist 的 UISupportedInterfaceOrientations 保留竖屏+左右横屏，
 /// 实际允许方向由这里的动态 mask 决定。
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    /// 当前允许的方向。锁定前竖屏+横屏，锁定后仅左右横屏。
+    /// 当前允许的方向。启动动画期间仅竖屏，动画结束后竖屏+横屏，
+    /// 转横屏进入游戏后仅左右横屏。
     /// 静态存储：进程存活期间保持，杀掉 App 后重置为初始值。
-    static var orientationLock: UIInterfaceOrientationMask = [.portrait, .landscape]
+    static var orientationLock: UIInterfaceOrientationMask = .portrait
 
     private(set) static var isLandscapeLocked = false
+    /// 启动动画是否已播完/跳过（解锁竖屏的开关，只解锁一次）。
+    private(set) static var isLaunchFinished = false
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions:
+                        [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // 需要读物理设备方向：动画播完时若手机已横着，
+        // 直接请求横屏进首页，不卡在旋转提示页。
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        AppDelegate.paintWindowBackgrounds()
+        return true
+    }
 
     func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?)
@@ -35,24 +50,49 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
+    /// 启动动画播完/点按跳过时调用：解除竖屏锁定。
+    /// - 手机还竖着：允许竖屏+横屏，露出旋转提示，等用户转横屏；
+    /// - 手机已横着（横屏打开、或动画期间已转横）：直接请求
+    ///   横屏并锁定横屏进首页，不卡在旋转提示页。
+    static func finishLaunch() {
+        guard !isLaunchFinished else { return }
+        isLaunchFinished = true
+        paintWindowBackgrounds()
+        if UIDevice.current.orientation.isLandscape {
+            lockLandscape()
+        } else {
+            orientationLock = [.portrait, .landscape]
+            notifyOrientationChange(requesting: nil)
+        }
+    }
+
     /// 转到横屏后调用：锁定横屏并通知系统刷新支持方向。
     /// 左右横屏都允许，灵动岛在左或右都能玩。
+    /// 启动动画未播完时不生效（动画期间保持竖屏锁定）。
     static func lockLandscape() {
-        guard !isLandscapeLocked else { return }
+        guard isLaunchFinished, !isLandscapeLocked else { return }
         isLandscapeLocked = true
         orientationLock = .landscape
+        notifyOrientationChange(requesting: .landscape)
+    }
+
+    /// 通知系统按新 mask 刷新支持方向；requesting 非 nil 时
+    /// 额外请求窗口几何转到该方向（iOS 16+）。
+    /// 延到下一轮 runloop 执行，避免与启动动画淡出同一帧
+    /// 抢方向过渡；窗口底色已涂深蓝，旋转不闪白边。
+    private static func notifyOrientationChange(
+        requesting orientations: UIInterfaceOrientationMask?) {
         DispatchQueue.main.async {
+            paintWindowBackgrounds()
             for scene in UIApplication.shared.connectedScenes {
                 guard let windowScene = scene as? UIWindowScene else { continue }
                 for window in windowScene.windows {
                     window.rootViewController?
                         .setNeedsUpdateOfSupportedInterfaceOrientations()
                 }
-                // iOS 16+：请求系统按新方向约束更新窗口几何，
-                // 当前已是横屏时为无变化确认，不闪屏不变形。
-                if #available(iOS 16.0, *) {
+                if let orientations, #available(iOS 16.0, *) {
                     windowScene.requestGeometryUpdate(
-                        .iOS(interfaceOrientations: .landscape)) { _ in }
+                        .iOS(interfaceOrientations: orientations)) { _ in }
                 }
             }
         }

@@ -53,16 +53,19 @@ struct ContentView: View {
                         .zIndex(11)
                 }
 
-                if !landscape && !seenLandscape {
+                // 旋转提示在启动动画播完后才出现（动画期间锁竖屏）
+                if !showLaunch && !landscape && !seenLandscape {
                     RotateHintView()
                         .transition(.opacity)
                         .zIndex(20)
                 }
 
-                // 启动动画最上层：播完/点按后淡出+轻微放大，
-                // 露出首页（竖屏首次则顺接旋转提示，不打架）
+                // 启动动画最上层：动画期间锁竖屏（AppDelegate 初始
+                // mask 仅竖屏），播完/点按跳过后才解除竖屏锁定，
+                // 淡出+轻微放大露出旋转提示或横屏首页
                 if showLaunch {
                     LaunchView {
+                        AppDelegate.finishLaunch()
                         withAnimation(.easeInOut(duration: 0.55)) {
                             showLaunch = false
                         }
@@ -74,15 +77,16 @@ struct ContentView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onAppear {
-                if landscape {
+                // 启动动画期间锁竖屏，横屏打开也先以竖屏播动画，
+                // 播完由 finishLaunch 直接请求横屏进首页
+                if landscape && !showLaunch {
                     seenLandscape = true
-                    // 横屏打开直接锁定横屏，之后不再能转回竖屏
                     AppDelegate.lockLandscape()
                 }
             }
             .onChange(of: landscape) { _, isLandscape in
                 AppDelegate.paintWindowBackgrounds()
-                if isLandscape {
+                if isLandscape && !showLaunch {
                     withAnimation(.easeInOut(duration: 0.3)) {
                         seenLandscape = true
                     }
