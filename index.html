@@ -786,7 +786,13 @@
       .rg-sub{ margin:.7rem 0 0; font-size:.92rem; font-weight:700; letter-spacing:.2em; padding-left:.2em; color:#9fd8cb; text-shadow:0 2px 8px rgba(0,0,0,.6); }
       @media (prefers-reduced-motion: reduce){ .rg-phone,.rg-arc,.rg-title,.rg-inner{ animation:none !important; } .rg-phone{ transform:rotate(-45deg); } }
 
-      /* ---------- Apple Liquid Glass buttons (v1.1.2) ----------
+      /* ---------- Apple Liquid Glass — settings buttons only ----------
+         Scoped to #settingsOverlay by request: every button outside
+         the settings popup (top-right .hbtn pills, home mode cards,
+         action / suit / bar buttons, modal close) keeps its original
+         pre-glass styling and press behaviour; only the buttons
+         inside the settings popup (.set-toggle switches, the 关闭
+         button and the preview replicas) wear the glass.
          A faithful take on Apple's Liquid Glass material (iOS 26),
          replacing the plain frosted blur of v1.1.0. Four things make
          it read as real glass rather than frosted plastic:
@@ -814,12 +820,13 @@
             it SWELLS past its own outline like a liquid blob escaping
             its track, leans toward the finger while held, and snaps
             back through a jelly wobble on release (.lg-on / .lg-pop).
-         The old periodic shine sweeps on .hbtn / .mode-btn retire —
-         real glass does not sweep itself, it answers the light —
-         their ::after slots are reset below and reused for the rim.
+         Outside the settings popup the old periodic shine sweeps on
+         .hbtn / .mode-btn stay untouched — they are back to their
+         original look; inside settings, the ::after slot is reused
+         for the specular rim instead.
          Where backdrop-filter is unavailable the tints stay opaque
          enough to read on their own (see the @supports block). */
-      .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x{
+      #settingsOverlay .btn,#settingsOverlay .set-toggle{
         position:relative;
         -webkit-backdrop-filter:blur(12px) saturate(185%) brightness(1.09);
         backdrop-filter:blur(12px) saturate(185%) brightness(1.09);
@@ -840,13 +847,13 @@
          sets solely where an SVG backdrop filter actually applies —
          the backdrop is displaced through #lg-refract (bent at the
          rim, untouched in the centre) over a whisper of blur */
-      html.lg-refract .btn,html.lg-refract .hbtn,html.lg-refract .mode-btn,html.lg-refract .minor-btn,html.lg-refract .suit-btn,html.lg-refract .bar-btn,html.lg-refract .set-toggle,html.lg-refract .modal-x{
+      html.lg-refract #settingsOverlay .btn,html.lg-refract #settingsOverlay .set-toggle{
         -webkit-backdrop-filter:blur(4px) saturate(185%) brightness(1.09);
         backdrop-filter:url(#lg-refract) blur(4px) saturate(185%) brightness(1.09);
       }
       /* live specular gloss: a spot of light that follows the finger /
          cursor (--lgx/--lgy), laid over a faint top sheen */
-      .btn::before,.hbtn::before,.mode-btn::before,.minor-btn::before,.suit-btn::before,.bar-btn::before,.set-toggle::before,.modal-x::before{
+      #settingsOverlay .btn::before,#settingsOverlay .set-toggle::before{
         content:""; position:absolute; inset:0; border-radius:inherit;
         background:
           radial-gradient(78% 100% at var(--lgx,50%) var(--lgy,-25%), rgba(255,255,255,.55), rgba(255,255,255,.13) 48%, rgba(255,255,255,0) 68%),
@@ -854,13 +861,10 @@
         opacity:.8; transition:opacity .25s ease;
         pointer-events:none; z-index:-1;
       }
-      .btn.lg-on::before,.hbtn.lg-on::before,.mode-btn.lg-on::before,.minor-btn.lg-on::before,.suit-btn.lg-on::before,.bar-btn.lg-on::before,.set-toggle.lg-on::before,.modal-x.lg-on::before{ opacity:1; }
+      #settingsOverlay .btn.lg-on::before,#settingsOverlay .set-toggle.lg-on::before{ opacity:1; }
       /* specular rim: a gradient ring masked down to the border box —
-         bright where the light lands, quiet along the bottom edge.
-         The sweep-era properties still set on .hbtn::after /
-         .mode-btn::after above (offsets, skew, keyframes) are reset
-         here so the ring paints clean. */
-      .btn::after,.hbtn::after,.mode-btn::after,.minor-btn::after,.suit-btn::after,.bar-btn::after,.set-toggle::after,.modal-x::after{
+         bright where the light lands, quiet along the bottom edge. */
+      #settingsOverlay .btn::after,#settingsOverlay .set-toggle::after{
         content:""; position:absolute; inset:0; width:auto; height:auto;
         transform:none; animation:none;
         border-radius:inherit; padding:1.5px;
@@ -871,25 +875,13 @@
         mask-composite:exclude;
         pointer-events:none; z-index:2;
       }
-      .mode-btn::after{ padding:2px; }
-      /* --- tints: each button keeps its colour, turned to glass --- */
-      .btn{ overflow:hidden; background:linear-gradient(155deg, rgba(120,235,205,.52), rgba(21,161,134,.46) 55%, rgba(10,114,99,.52)); text-shadow:0 1px 3px rgba(0,40,32,.45); }
-      .btn.primary,.btn.pass,.btn.play.ready{ background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.62) 55%, rgba(217,147,13,.66)); color:#5f3a00; border-color:rgba(255,246,200,.75); text-shadow:0 1px 0 rgba(255,255,255,.35); }
-      .btn.hintb,.bar-btn{ background:linear-gradient(155deg, rgba(150,205,255,.55), rgba(58,140,220,.48) 55%, rgba(28,96,180,.55)); }
-      .bar-btn{ overflow:hidden; border-radius:999px; border-color:rgba(200,230,255,.6); text-shadow:0 1px 3px rgba(0,30,70,.4); }
-      .btn.play{ background:linear-gradient(155deg, rgba(210,220,215,.48), rgba(130,145,138,.44) 55%, rgba(95,110,103,.5)); }
-      .hbtn{ overflow:hidden; background:linear-gradient(155deg, rgba(90,115,190,.42), rgba(16,28,64,.48) 58%, rgba(8,14,34,.55)); border-color:rgba(232,201,106,.65); color:#ffe9a8; }
-      .hbtn.playing,.hbtn[aria-pressed="true"]{ background:linear-gradient(155deg, rgba(255,240,170,.8), rgba(245,185,33,.64) 55%, rgba(217,147,13,.68)); color:#5a3800; border-color:rgba(255,246,200,.8); box-shadow:inset 0 1px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px rgba(0,18,14,.28), 0 0 20px rgba(245,185,33,.5); }
-      .mode-btn{ border-width:1px; }
-      .mode-btn.gold{ background:linear-gradient(155deg, rgba(255,240,170,.74), rgba(245,185,33,.58) 55%, rgba(217,147,13,.62)); border-color:rgba(255,246,200,.78); box-shadow:inset 0 1px 1px rgba(255,255,255,.7), inset 0 -1px 1px rgba(255,255,255,.16), inset 0 0 24px rgba(255,255,255,.14), 0 16px 36px rgba(0,10,8,.42), 0 0 26px rgba(245,185,33,.28); }
-      .mode-btn.navy{ background:linear-gradient(155deg, rgba(96,124,205,.40), rgba(14,26,62,.50) 58%, rgba(6,11,28,.58)); border-color:rgba(232,201,106,.62); box-shadow:inset 0 1px 1px rgba(255,255,255,.5), inset 0 -1px 1px rgba(255,255,255,.12), inset 0 0 24px rgba(62,201,171,.14), 0 16px 36px rgba(0,10,8,.48); }
-      .minor-btn{ overflow:hidden; background:linear-gradient(155deg, rgba(255,255,255,.16), rgba(120,150,220,.12) 55%, rgba(10,24,52,.34)); border-color:rgba(232,201,106,.6); }
-      .suit-btn{ overflow:hidden; background:radial-gradient(circle at 32% 24%, rgba(255,255,255,.34), rgba(255,255,255,0) 52%), linear-gradient(155deg, rgba(90,200,170,.44), rgba(16,90,74,.5) 60%, rgba(6,50,40,.56)); border-color:rgba(255,255,255,.5); }
-      .set-toggle{ overflow:hidden; background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.6) 55%, rgba(217,147,13,.64)); border-color:rgba(255,246,200,.75); color:#5f3a00; text-shadow:0 1px 0 rgba(255,255,255,.35); }
-      .set-toggle.off{ background:linear-gradient(155deg, rgba(235,240,238,.6), rgba(165,178,172,.52) 55%, rgba(125,140,133,.56)); border-color:rgba(255,255,255,.55); color:#3d4a45; text-shadow:none; }
-      .bar-btn.trustee.on{ background:linear-gradient(155deg, rgba(255,240,170,.8), rgba(245,185,33,.64) 55%, rgba(217,147,13,.68)); color:#5a3800; border-color:rgba(255,246,200,.8); box-shadow:inset 0 1px 1px rgba(255,255,255,.75), inset 0 -1px 1px rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px rgba(0,18,14,.28), 0 0 18px rgba(245,185,33,.5); text-shadow:0 1px 0 rgba(255,255,255,.35); }
-      .modal-x{ overflow:hidden; background:linear-gradient(155deg, rgba(90,115,190,.42), rgba(16,28,64,.5) 58%, rgba(8,14,34,.56)); border-color:rgba(232,201,106,.65); }
-      .modal .btn{ overflow:hidden; }
+      /* --- tints: settings buttons keep their colour, turned to glass --- */
+      #settingsOverlay .btn{ overflow:hidden; background:linear-gradient(155deg, rgba(120,235,205,.52), rgba(21,161,134,.46) 55%, rgba(10,114,99,.52)); text-shadow:0 1px 3px rgba(0,40,32,.45); }
+      #settingsOverlay .btn.primary,#settingsOverlay .btn.pass,#settingsOverlay .btn.play.ready{ background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.62) 55%, rgba(217,147,13,.66)); color:#5f3a00; border-color:rgba(255,246,200,.75); text-shadow:0 1px 0 rgba(255,255,255,.35); }
+      #settingsOverlay .btn.hintb{ background:linear-gradient(155deg, rgba(150,205,255,.55), rgba(58,140,220,.48) 55%, rgba(28,96,180,.55)); }
+      #settingsOverlay .btn.play{ background:linear-gradient(155deg, rgba(210,220,215,.48), rgba(130,145,138,.44) 55%, rgba(95,110,103,.5)); }
+      #settingsOverlay .set-toggle{ overflow:hidden; background:linear-gradient(155deg, rgba(255,240,170,.78), rgba(245,185,33,.6) 55%, rgba(217,147,13,.64)); border-color:rgba(255,246,200,.75); color:#5f3a00; text-shadow:0 1px 0 rgba(255,255,255,.35); }
+      #settingsOverlay .set-toggle.off{ background:linear-gradient(155deg, rgba(235,240,238,.6), rgba(165,178,172,.52) 55%, rgba(125,140,133,.56)); border-color:rgba(255,255,255,.55); color:#3d4a45; text-shadow:none; }
       /* --- liquid press (v1.1.2): the press from Apple's switch,
          matched to the reference clip. The glass does NOT dip — on
          contact it SWELLS past its own outline like a liquid blob
@@ -904,22 +896,11 @@
          same swell for keyboard / non-pointer presses, where the
          base spring transition does the settling. --- */
       @media (hover:hover){
-        .btn:not(:disabled):hover,.hbtn:hover,.mode-btn:hover,.minor-btn:hover,.suit-btn:hover,.bar-btn:hover,.set-toggle:hover,.modal-x:hover{ filter:brightness(1.09) saturate(1.06); }
+        #settingsOverlay .btn:not(:disabled):hover,#settingsOverlay .set-toggle:hover{ filter:brightness(1.09) saturate(1.06); }
       }
-      .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x{ --lg-swx:1.14; --lg-swy:1.30; }
-      .hbtn{ --lg-swx:1.22; --lg-swy:1.44; }
-      .mode-btn{ --lg-swx:1.06; --lg-swy:1.13; }
-      .minor-btn{ --lg-swx:1.13; --lg-swy:1.28; }
-      .suit-btn{ --lg-swx:1.26; --lg-swy:1.40; }
-      .modal-x{ --lg-swx:1.28; --lg-swy:1.44; }
-      .btn:not(:disabled):active,.btn:not(:disabled).lg-on,
-      .bar-btn:active,.bar-btn.lg-on,
-      .minor-btn:active,.minor-btn.lg-on,
-      .set-toggle:active,.set-toggle.lg-on,
-      .hbtn:active,.hbtn.lg-on,
-      .mode-btn:active,.mode-btn.lg-on,
-      .suit-btn:active,.suit-btn.lg-on,
-      .modal-x:active,.modal-x.lg-on{
+      #settingsOverlay .btn,#settingsOverlay .set-toggle{ --lg-swx:1.14; --lg-swy:1.30; }
+      #settingsOverlay .btn:not(:disabled):active,#settingsOverlay .btn:not(:disabled).lg-on,
+      #settingsOverlay .set-toggle:active,#settingsOverlay .set-toggle.lg-on{
         transform:translate(var(--lg-dx,0px), var(--lg-dy,0px)) scale(var(--lg-swx), var(--lg-swy));
         filter:brightness(1.14) saturate(1.08);
         box-shadow:
@@ -932,7 +913,6 @@
         z-index:8;
         transition:transform .17s ease-out, border-radius .25s ease, box-shadow .2s ease, filter .15s ease;
       }
-      .mode-btn:active,.mode-btn.lg-on{ border-radius:2.1rem; }
       @keyframes lg-pop{
         0%{ transform:translate(0px,0px) scale(var(--lg-swx,1.14), var(--lg-swy,1.3)); }
         36%{ transform:translate(0px,0px) scale(.93,.87); }
@@ -940,22 +920,18 @@
         76%{ transform:translate(0px,0px) scale(.982,.972); }
         100%{ transform:translate(0px,0px) scale(1,1); }
       }
-      .btn.lg-pop,.hbtn.lg-pop,.mode-btn.lg-pop,.minor-btn.lg-pop,.suit-btn.lg-pop,.bar-btn.lg-pop,.set-toggle.lg-pop,.modal-x.lg-pop{ animation:lg-pop .55s ease-out; z-index:8; }
-      .btn:disabled{ -webkit-backdrop-filter:blur(8px) saturate(140%); backdrop-filter:blur(8px) saturate(140%); filter:saturate(.65) brightness(.97); }
+      #settingsOverlay .btn.lg-pop,#settingsOverlay .set-toggle.lg-pop{ animation:lg-pop .55s ease-out; z-index:8; }
+      #settingsOverlay .btn:disabled{ -webkit-backdrop-filter:blur(8px) saturate(140%); backdrop-filter:blur(8px) saturate(140%); filter:saturate(.65) brightness(.97); }
       @media (prefers-reduced-motion: reduce){
-        .btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x,
-        .btn::before,.hbtn::before,.mode-btn::before,.minor-btn::before,.suit-btn::before,.bar-btn::before,.set-toggle::before,.modal-x::before{ transition:none; }
-        .btn.lg-pop,.hbtn.lg-pop,.mode-btn.lg-pop,.minor-btn.lg-pop,.suit-btn.lg-pop,.bar-btn.lg-pop,.set-toggle.lg-pop,.modal-x.lg-pop{ animation:none; }
-        .btn:not(:disabled):active,.btn:not(:disabled).lg-on,.bar-btn:active,.bar-btn.lg-on,.minor-btn:active,.minor-btn.lg-on,.set-toggle:active,.set-toggle.lg-on,.hbtn:active,.hbtn.lg-on,.mode-btn:active,.mode-btn.lg-on,.suit-btn:active,.suit-btn.lg-on,.modal-x:active,.modal-x.lg-on{ transform:scale(1.04); }
+        #settingsOverlay .btn,#settingsOverlay .set-toggle,
+        #settingsOverlay .btn::before,#settingsOverlay .set-toggle::before{ transition:none; }
+        #settingsOverlay .btn.lg-pop,#settingsOverlay .set-toggle.lg-pop{ animation:none; }
+        #settingsOverlay .btn:not(:disabled):active,#settingsOverlay .btn:not(:disabled).lg-on,#settingsOverlay .set-toggle:active,#settingsOverlay .set-toggle.lg-on{ transform:scale(1.04); }
       }
       @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-        .btn{ background:linear-gradient(180deg,#2fbfa5,#0d8567); }
-        .btn.primary,.btn.pass,.btn.play.ready,.set-toggle{ background:linear-gradient(180deg,#ffe066,#f5a623); }
-        .btn.hintb,.bar-btn{ background:linear-gradient(180deg,#4aa8e8,#2470c2); }
-        .hbtn,.modal-x{ background:linear-gradient(165deg,#1d2c55,#060b1c); }
-        .mode-btn.gold{ background:linear-gradient(165deg,#ffe98a,#d9930d); }
-        .mode-btn.navy{ background:linear-gradient(165deg,#1d2c55,#060b1c); }
-        .minor-btn{ background:rgba(10,24,52,.85); }
+        #settingsOverlay .btn{ background:linear-gradient(180deg,#2fbfa5,#0d8567); }
+        #settingsOverlay .btn.primary,#settingsOverlay .btn.pass,#settingsOverlay .btn.play.ready,#settingsOverlay .set-toggle{ background:linear-gradient(180deg,#ffe066,#f5a623); }
+        #settingsOverlay .btn.hintb{ background:linear-gradient(180deg,#4aa8e8,#2470c2); }
       }
     </style>
   </head>
@@ -4035,9 +4011,9 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
        covers the table again, and rotating back to landscape returns to
        the same untouched game state. */
 
-    /* ---- Apple Liquid Glass: live specular highlight, liquid press,
-       lensing probe ----
-       Three jobs. (1) The specular spot on every glass button follows
+    /* ---- Apple Liquid Glass (settings popup only): live specular
+       highlight, liquid press, lensing probe ----
+       Three jobs. (1) The specular spot on every settings glass button follows
        the finger / cursor: delegated pointer handlers keep --lgx/--lgy
        set to the contact point (as % of the button box) on whichever
        glass button is under the pointer, and .lg-on flares the spot
@@ -4052,7 +4028,7 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
        an SVG filter reference in backdrop-filter, so Safari (blur
        fallback) never touches the displacement path. */
     (function(){
-      var SEL = '.btn,.hbtn,.mode-btn,.minor-btn,.suit-btn,.bar-btn,.set-toggle,.modal-x';
+      var SEL = '#settingsOverlay .btn,#settingsOverlay .set-toggle';
       try {
         var probe = document.createElement('div');
         probe.style.backdropFilter = 'url(#lg-refract)';
