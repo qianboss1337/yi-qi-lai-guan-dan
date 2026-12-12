@@ -1,4 +1,4 @@
-# 一起来掼蛋 · 全原生 iOS 版（v2.0.2）
+# 一起来掼蛋 · 全原生 iOS 版（v2.0.3）
 
 「一起来掼蛋」的全原生 SwiftUI 版：游戏逻辑与界面全部用 Swift 重写，不再内嵌网页。
 
@@ -7,7 +7,7 @@
 | | 旧壳版 `ios/` | 原生版 `ios-native/`（本目录） |
 |---|---|---|
 | 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
-| 版本 | v1.3.3 | v2.0.2 |
+| 版本 | v1.3.3 | v2.0.3 |
 | Bundle ID | `com.qianboss1337.yiqilaiguandan` | `com.qianboss1337.yiqilaiguandan.native` |
 | 桌面名称 | 一起来掼蛋 | 一起来掼蛋·原生 |
 | 液态玻璃 | 设置页原生玻璃面板，其余为网页效果 | 系统原生 Liquid Glass（iOS 26 SDK 编译） |
@@ -39,7 +39,7 @@
 - `YiQiLaiGuanDanNative/Resources/JokerSmall.b64`：小王黑白小丑图，同上。
 - `YiQiLaiGuanDanNative/Resources/VoiceData.json`：四组人物语音（每组 106 键，
   结构 `[[String: [base64 mp3, 时长ms]]]`），从网页版 `VOICE_DATA` 原样提取。
-- `AppIcon-1024.png.b64`：深蓝金边小丑牌图标（沿用旧壳版），构建时由
+- `AppIcon-1024.png.b64`：鸡和蛋版图标（金色「掼蛋」大字+母鸡金蛋+红桃A，v2.0.3 启用），构建时由
   `project.yml` 的 preBuildScript 用 `base64 -D` 解码生成
   `Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png`。
   注意：仓库里不依赖该 png 文件存在（本地若有同名 png 只是占位，推送时排除），
