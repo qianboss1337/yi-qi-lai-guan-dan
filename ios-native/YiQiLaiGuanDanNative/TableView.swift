@@ -97,6 +97,19 @@ struct TableView: View {
                 // 现在创建成本在进桌时付清，结束帧只是改透明度。
                 // opacity 0 的图层不参与 GPU 合成，不增加发牌负担。
                 if extrasReady {
+                    // 理牌列式布局向上延伸（v2.0.22）：手牌区加高、
+                    // 底边不变，列顶可伸到操作区下方；手牌先入
+                    // ZStack，操作按钮压在其上不被遮挡/抢触摸。
+                    let groupedExtra: CGFloat = vm.grouped ? 118 : 0
+                    handArea(width: w, cardW: cardW,
+                             handH: handH + groupedExtra)
+                        .frame(width: w, height: handH + groupedExtra)
+                        .position(x: w / 2,
+                                  y: handTop - groupedExtra
+                                      + (handH + groupedExtra) / 2)
+                        .opacity(vm.phase == .dealing ? 0 : 1)
+                        .allowsHitTesting(vm.phase != .dealing)
+
                     bottomControls
                         .position(x: margin + 160, y: handTop - 82)
                         .opacity(vm.phase == .dealing ? 0 : 1)
@@ -122,11 +135,6 @@ struct TableView: View {
                         .opacity(vm.phase == .dealing ? 0 : 1)
                         .allowsHitTesting(vm.phase != .dealing)
 
-                    handArea(width: w, cardW: cardW, handH: handH)
-                        .frame(width: w, height: handH)
-                        .position(x: w / 2, y: handTop + handH / 2)
-                        .opacity(vm.phase == .dealing ? 0 : 1)
-                        .allowsHitTesting(vm.phase != .dealing)
                 }
 
                 if let fx = vm.comboFx {
@@ -568,7 +576,8 @@ struct TableView: View {
             }
             .buttonStyle(NavyGoldButtonStyle())
 
-            // 花色按钮：一键选取该花色同花顺
+            // 花色按钮：一键选取该花色同花顺；有同花顺彩色亮起、
+            // 没有灰色（v2.0.22，参考天天爱掼蛋）
             ForEach(0..<4, id: \.self) { suit in
                 suitButton(suit: suit)
             }
@@ -578,19 +587,24 @@ struct TableView: View {
     private func suitButton(suit: Int) -> some View {
         let symbols = ["♠", "♥", "♣", "♦"]
         let red = suit == 1 || suit == 3
+        // 有该花色同花顺（含逢人配）才彩色+金边微光，没有灰色
+        let has = vm.suitFlushAvailable(suit: suit)
+        let active = vm.isPlayerTurn && !vm.trustee
         return Button {
             SoundManager.shared.click()
             vm.selectSuitFlush(suit: suit)
         } label: {
             Text(symbols[suit])
                 .font(.system(size: 19, weight: .bold))
-                .foregroundStyle(red ? Color(red: 1.0, green: 0.42, blue: 0.48)
-                                     : Theme.cream)
+                .foregroundStyle(has
+                    ? (red ? Color(red: 1.0, green: 0.36, blue: 0.42) : Theme.cream)
+                    : Color(red: 0.42, green: 0.45, blue: 0.50))
                 .frame(width: 36, height: 36)
         }
-        .buttonStyle(NavyGoldButtonStyle())
-        .disabled(!vm.isPlayerTurn || vm.trustee)
-        .opacity(vm.isPlayerTurn && !vm.trustee ? 1.0 : 0.55)
+        .buttonStyle(NavyGoldButtonStyle(glow: has, dimmed: !has))
+        .disabled(!active)
+        .opacity(active ? 1.0 : 0.75)
+        .animation(.easeInOut(duration: 0.2), value: has)
     }
 
     // MARK: - 玩家手牌
@@ -655,50 +669,44 @@ struct TableView: View {
     /// 组内横向错开叠放（每张露出点数+花色角标，炸弹能数清张数），
     /// 整排铺满安全区可用宽度，列间距/错开步距随组数自适应；
     /// 牌面大小不变。短按整组选、长按选单张、滑动逐组选。
+    /// 理牌后列式叠放布局（v2.0.22，参考天天爱掼蛋一键理牌）：
+    /// 每组合一列，列内牌上下叠放——底牌完整露出，上面的牌只露
+    /// 顶部点数花色（顺子底牌最小、往上渐大）；列与列左右排开
+    /// 铺满手牌区；竖排小标签贴底牌左下角（炸弹红、顺子绿，
+    /// 单张/对子无标签）；选中整列上移。手牌大小不缩小，列高
+    /// 不够时收叠放步距。短按整组/长按单张/滑动选列不变。
     private func groupedHand(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
         let groups = vm.groupedGroups.isEmpty
             ? myHand.map { [$0] } : vm.groupedGroups
         let cols = max(groups.count, 1)
         let avail = width - 24
-        let extraCards = groups.reduce(0) { $0 + max(0, $1.count - 1) }
-        // 组内错开步距：理想露出角标（约 0.36 倍牌宽），
-        // 总宽超限时先收步距、再收列间距，始终铺满但不叠死
-        var inStep: CGFloat = cardW * 0.36
-        var gap: CGFloat = 10
-        func totalWidth() -> CGFloat {
-            CGFloat(cols) * cardW + CGFloat(extraCards) * inStep
-                + CGFloat(max(0, cols - 1)) * gap
+        let cardH = cardW * 1.42
+        // 列间距：铺满手牌区，列多时收间距（最小 2），列少时
+        // 间距封顶居中，不散到贴边
+        var gap: CGFloat = 8
+        if cols > 1 {
+            gap = min(34, max(2, (avail - CGFloat(cols) * cardW)
+                                   / CGFloat(cols - 1)))
         }
-        if totalWidth() > avail && extraCards > 0 {
-            inStep = max(cardW * 0.24,
-                         (avail - CGFloat(cols) * cardW
-                          - CGFloat(max(0, cols - 1)) * gap)
-                         / CGFloat(extraCards))
-        }
-        if totalWidth() > avail && cols > 1 {
-            gap = max(3, (avail - CGFloat(cols) * cardW
-                          - CGFloat(extraCards) * inStep)
-                      / CGFloat(cols - 1))
-        }
-        if totalWidth() > avail && extraCards > 0 {
-            inStep = max(9, (avail - CGFloat(cols) * cardW
-                             - CGFloat(max(0, cols - 1)) * gap)
-                         / CGFloat(extraCards))
-        }
-        // 组少时把剩余宽度摊进列间距，整排舒展铺满
-        if totalWidth() < avail && cols > 1 {
-            gap += (avail - totalWidth()) / CGFloat(cols - 1)
-        }
-        let groupWidths = groups.map {
-            cardW + CGFloat(max(0, $0.count - 1)) * inStep
-        }
+        let totalW = CGFloat(cols) * cardW + CGFloat(max(0, cols - 1)) * gap
         var groupX: [CGFloat] = []
-        var cursor = (width - totalWidth()) / 2
-        for gw in groupWidths {
+        var cursor = (width - totalW) / 2
+        for _ in groups {
             groupX.append(cursor)
-            cursor += gw + gap
+            cursor += cardW + gap
         }
-        let baseY = handH - 22 - cardW * 0.71
+        let groupWidths = groups.map { _ in cardW }
+        // 纵向叠放步距：理想露出点数+花色角标（约 0.52 倍牌宽），
+        // 最高列超出手牌区时收步距（最小 13，至少露点数）
+        let maxCount = groups.map { $0.count }.max() ?? 1
+        let bottomY = handH - 6
+        let availH = handH - 10
+        var stepY: CGFloat = cardW * 0.52
+        if maxCount > 1 {
+            stepY = min(stepY, (availH - cardH) / CGFloat(maxCount - 1))
+            stepY = max(13, stepY)
+        }
+        let baseY = bottomY - cardH / 2   // 底牌中心 y
         return ZStack {
             Color.clear
                 .contentShape(Rectangle())
@@ -709,22 +717,38 @@ struct TableView: View {
                     CardView(card: card, width: cardW, selected: isSel,
                              levelRank: vm.roundLevel)
                         .equatable()
-                        .position(x: gx + CGFloat(row) * inStep + cardW / 2,
-                                  y: baseY - (isSel ? 12 : 0))
-                        .zIndex(Double(colIndex * 16 + row))
+                        .position(x: gx + cardW / 2,
+                                  y: baseY - CGFloat(row) * stepY
+                                      - (isSel ? 12 : 0))
+                        // 下面的牌压住上面的牌（底牌在最上层）
+                        .zIndex(Double(colIndex * 16 + (group.count - row)))
                         .animation(.easeOut(duration: 0.14), value: isSel)
                 }
-                Text(groupLabel(group))
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(Theme.goldLight)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.black.opacity(0.45), in: Capsule())
-                    .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.5),
-                                                    lineWidth: 0.8))
-                    .position(x: gx + groupWidths[colIndex] / 2,
-                              y: handH - 10)
-                    .zIndex(500)
+                if let tag = groupTag(group) {
+                    let bottomSel = group.first.map {
+                        vm.selected.contains($0.id)
+                    } ?? false
+                    let tagH = CGFloat(tag.text.count) * 11 + 7
+                    // 竖排小标签贴底牌左下角（参考视频样式：
+                    // 白底、彩色边框+竖排字），选中跟随底牌上移
+                    Text(tag.text.map { String($0) }.joined(separator: "\n"))
+                        .font(.system(size: 10, weight: .bold))
+                        .lineSpacing(1)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(tag.color)
+                        .frame(width: 15, height: tagH)
+                        .background(Color.white.opacity(0.95),
+                                    in: RoundedRectangle(cornerRadius: 3))
+                        .overlay(RoundedRectangle(cornerRadius: 3)
+                            .strokeBorder(tag.color, lineWidth: 1.2))
+                        .shadow(color: .black.opacity(0.3), radius: 1.5, y: 1)
+                        .position(x: gx + 9.5,
+                                  y: bottomY - tagH / 2 - 3
+                                      - (bottomSel ? 12 : 0))
+                        .zIndex(500 + Double(colIndex))
+                        .animation(.easeOut(duration: 0.14), value: bottomSel)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .gesture(
@@ -770,11 +794,14 @@ struct TableView: View {
                         .map { Date().timeIntervalSince($0) } ?? 0
                     let group = groups[handDrag.groupedStartCol]
                     if duration >= 0.4 {
-                        // 长按：选单张（按落点在组内的错开位置定位）
-                        let gx = groupX[handDrag.groupedStartCol]
-                        let raw = inStep > 0
-                            ? Int((value.location.x - gx) / inStep) : 0
-                        let row = min(max(raw, 0), group.count - 1)
+                        // 长按：选单张（按落点纵向位置定位露头的那张：
+                        // 底牌完整区归底牌，往上每步距一列露头）
+                        let y = value.location.y
+                        var row = 0
+                        if stepY > 0 && group.count > 1 {
+                            row = Int(floor((bottomY - cardH - y) / stepY)) + 1
+                            row = min(max(row, 0), group.count - 1)
+                        }
                         vm.toggleSelect(group[row])
                     } else {
                         // 短按：整组选/取消
@@ -793,21 +820,38 @@ struct TableView: View {
         return -1
     }
 
-    private func groupLabel(_ group: [Card]) -> String {
+    /// 组合竖标签（v2.0.22 参考视频）：炸弹红（4 张写「炸弹」、
+    /// 5 张起写「五炸」等）、顺子绿、同花顺金、钢板/三连对蓝紫、
+    /// 三带二橙、三张青；单张/对子无标签。
+    private func groupTag(_ group: [Card]) -> (text: String, color: Color)? {
         guard let info = Rules.analyze(group, level: vm.roundLevel) else {
-            return "单张"
+            return nil
         }
+        let cn = ["", "", "", "", "四", "五", "六", "七", "八", "九", "十"]
         switch info.type {
-        case .jokerBomb: return "天王炸"
-        case .bomb: return "\(group.count)张炸弹"
-        case .sflush: return "同花顺"
-        case .trioSeq: return "钢板"
-        case .pairSeq: return "连对"
-        case .full: return "三带二"
-        case .straight: return "顺子"
-        case .trio: return "三张"
-        case .pair: return "对子"
-        case .single: return "单张"
+        case .jokerBomb:
+            return ("天王炸", Color(red: 0.85, green: 0.10, blue: 0.16))
+        case .bomb:
+            let text = group.count >= 5 && group.count < cn.count
+                ? "\(cn[group.count])炸" : "炸弹"
+            return (text, Color(red: 0.85, green: 0.10, blue: 0.16))
+        case .sflush:
+            return ("同花顺", Color(red: 0.72, green: 0.48, blue: 0.05))
+        case .straight:
+            return ("顺子", Color(red: 0.10, green: 0.55, blue: 0.25))
+        case .trioSeq:
+            return ("钢板", Color(red: 0.35, green: 0.25, blue: 0.75))
+        case .pairSeq:
+            let pairs = group.count / 2
+            let text = pairs >= 3 && pairs < cn.count
+                ? "\(cn[pairs])连对" : "连对"
+            return (text, Color(red: 0.20, green: 0.35, blue: 0.80))
+        case .full:
+            return ("三带二", Color(red: 0.85, green: 0.45, blue: 0.08))
+        case .trio:
+            return ("三张", Color(red: 0.05, green: 0.50, blue: 0.55))
+        case .pair, .single:
+            return nil
         }
     }
 

@@ -31,6 +31,8 @@ enum Theme {
 /// 深蓝金边普通按钮（牌桌右上角/操作排用，绝不用液态玻璃）。
 struct NavyGoldButtonStyle: ButtonStyle {
     var prominent: Bool = false
+    var glow: Bool = false      // 金边微光（花色按钮有同花顺时，v2.0.22）
+    var dimmed: Bool = false    // 灰色置灰（花色按钮无同花顺时，v2.0.22）
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundStyle(prominent ? Color(red: 0.25, green: 0.15, blue: 0.0)
@@ -39,13 +41,22 @@ struct NavyGoldButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: 10)
                     .fill(prominent
                           ? AnyShapeStyle(Theme.goldGradient)
+                          : dimmed
+                          ? AnyShapeStyle(LinearGradient(
+                                colors: [Color(red: 0.13, green: 0.15, blue: 0.19),
+                                         Color(red: 0.08, green: 0.09, blue: 0.12)],
+                                startPoint: .top, endPoint: .bottom))
                           : AnyShapeStyle(LinearGradient(
                                 colors: [Theme.navyLight, Theme.navy],
                                 startPoint: .top, endPoint: .bottom))))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Theme.goldBorder, lineWidth: 1.2))
-            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                    .strokeBorder(dimmed
+                                  ? AnyShapeStyle(Color(red: 0.35, green: 0.38, blue: 0.43).opacity(0.7))
+                                  : AnyShapeStyle(Theme.goldBorder),
+                                  lineWidth: glow ? 1.6 : 1.2))
+            .shadow(color: glow ? Theme.gold.opacity(0.55) : .black.opacity(0.45),
+                    radius: glow ? 7 : 4, y: 2)
             .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
             .opacity(configuration.isPressed ? 0.85 : 1.0)
     }

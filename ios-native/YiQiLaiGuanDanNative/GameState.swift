@@ -175,6 +175,8 @@ final class GameViewModel: ObservableObject {
     private var sfCycleSuit: Int = -1
     private var sfCycleIdx: Int = 0
     private var sfCycleSig: String = ""
+    private var sfAvailSig: String = ""          // 花色同花顺可用性缓存签名（手牌+级牌）
+    private var sfAvailCache: [Bool] = [false, false, false, false]
     private var lastPassKey: [Int: String] = [:]
     private var urgeUsedTurn: Int = -1
     private var tributeEvents: [(seat: Int, key: String, text: String)] = []
@@ -1238,7 +1240,7 @@ final class GameViewModel: ObservableObject {
         guard screen == .game, phase == .playing || phase == .tribute else { return }
         let groups = findSuitFlushes(hand: hands[0], suit: suit)
         if groups.isEmpty {
-            SoundManager.shared.error()
+            // 灰色花色点击只轻提示，不放错误音（v2.0.22）
             let suitText = ["♠", "♥", "♣", "♦"][max(0, min(3, suit))]
             message = "你手里没有 \(suitText) 的同花顺"
             return
@@ -1257,6 +1259,21 @@ final class GameViewModel: ObservableObject {
         let suitText = ["♠", "♥", "♣", "♦"][max(0, min(3, suit))]
         message = "已选中 \(suitText) 同花顺（第 \(sfCycleIdx + 1)/\(groups.count) 组），点「出牌」即可打出"
             + (groups.count > 1 ? "；再点一次 \(suitText) 换下一组" : "")
+    }
+
+    /// 花色按钮配色判定（v2.0.22，Hayden 参考天天爱掼蛋）：
+    /// 该花色当前手牌能组成同花顺（含逢人配补位、A2345/10JQKA）
+    /// 才彩色亮起，没有则灰色。按手牌 id+级牌签名缓存，手牌
+    /// 变化（出牌/进贡/新局）签名即变、自动重算；显示层每帧
+    /// 调用只比签名，不重复枚举。
+    func suitFlushAvailable(suit: Int) -> Bool {
+        guard suit >= 0, suit < 4, hands.count > 0 else { return false }
+        let sig = "\(roundLevel)|" + hands[0].map { String($0.id) }.sorted().joined(separator: ",")
+        if sig != sfAvailSig {
+            sfAvailSig = sig
+            sfAvailCache = (0..<4).map { !findSuitFlushes(hand: hands[0], suit: $0).isEmpty }
+        }
+        return sfAvailCache[suit]
     }
 
     private func findSuitFlushes(hand: [Card], suit: Int) -> [[Card]] {

@@ -678,4 +678,77 @@ g = group_hand(hand, L)
 check("sflush" in types(g) and "bomb" in types(g),
       "同花顺与4炸共存: %s" % types(g))
 
+
+# ---- 花色按钮同花顺可用性（v2.0.22，镜像 GameState.findSuitFlushes/
+# suitFlushAvailable：有同花顺彩色、没有灰色）----
+def find_suit_flushes(hand, suit, level):
+    by_rank, wilds = {}, []
+    for c in hand:
+        if c[2]:
+            continue
+        if is_wild(c, level):
+            wilds.append(c)
+        elif c[1] == suit:
+            by_rank.setdefault(c[0], []).append(c)
+    groups, seen = [], set()
+    for s in range(1, 11):
+        faces = [14 if v in (1, 14) else v for v in range(s, s + 5)]
+        pick, missing, wild_self = [], 0, False
+        for f in faces:
+            if by_rank.get(f):
+                pick.append(by_rank[f][0])
+            elif suit == 1 and f == level and wilds:
+                pick.append(wilds[0]); wild_self = True
+            else:
+                missing += 1
+        if missing > len(wilds) - (1 if wild_self else 0):
+            continue
+        combo, wi = list(pick), 1 if wild_self else 0
+        for _ in range(missing):
+            combo.append(wilds[wi]); wi += 1
+        if len(combo) != 5:
+            continue
+        info = analyze(combo, level)
+        if not info or info[0] != "sflush":
+            continue
+        sig = (tuple(faces), missing, wild_self)
+        if sig in seen:
+            continue
+        seen.add(sig); groups.append(combo)
+    return groups
+
+def suit_avail(hand, level=L):
+    return [bool(find_suit_flushes(hand, s, level)) for s in range(4)]
+
+# 花色1：只有黑桃34567 → 仅黑桃亮，其余三花色灰
+hand = [C(3), C(4), C(5), C(6), C(7), C(9, 1), C(11, 2), C(13, 3)]
+check(suit_avail(hand) == [True, False, False, False],
+      "仅黑桃有同花顺: %s" % suit_avail(hand))
+
+# 花色2：逢人配补梅花34_67 → 梅花亮；逢人配也能补红桃同花顺
+# （红桃只有逢人配本点2，凑A2345需4张自然红桃→不亮）
+hand = [C(3, 2), C(4, 2), C(6, 2), C(7, 2), W(), C(9), C(13, 3)]
+check(suit_avail(hand) == [False, False, True, False],
+      "逢人配补梅花同花顺: %s" % suit_avail(hand))
+
+# 花色3：红桃A345+逢人配（作2本点）→ 红桃A2345亮
+hand = [C(14, 1), C(3, 1), C(4, 1), C(5, 1), W(), C(9), C(11, 2)]
+check(suit_avail(hand)[1], "红桃逢人配作本点凑A2345: %s" % suit_avail(hand))
+
+# 花色4：方块10JQKA → 方块亮；散牌手四花色全灰
+hand = [C(10, 3), C(11, 3), C(12, 3), C(13, 3), C(14, 3), C(3), C(8, 1)]
+check(suit_avail(hand) == [False, False, False, True],
+      "方块10JQKA: %s" % suit_avail(hand))
+hand = [C(3), C(5, 1), C(8, 2), C(11, 3), C(13), DW(), XW()]
+check(suit_avail(hand) == [False] * 4, "散牌四花色全灰: %s" % suit_avail(hand))
+
+# 花色5：两花色同时有（黑桃34567+红桃8910JQ）→ 两亮两灰；
+# 打出黑桃同花顺后黑桃变灰（手牌变化实时更新）
+hand = [C(3), C(4), C(5), C(6), C(7),
+        C(8, 1), C(9, 1), C(10, 1), C(11, 1), C(12, 1), C(13, 2)]
+check(suit_avail(hand) == [True, True, False, False],
+      "黑桃红桃双亮: %s" % suit_avail(hand))
+check(suit_avail(hand[5:]) == [False, True, False, False],
+      "打出后黑桃变灰: %s" % suit_avail(hand[5:]))
+
 print("理牌/提示全部 %d 个断言通过" % passed)
