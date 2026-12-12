@@ -392,7 +392,9 @@ final class GameViewModel: ObservableObject {
             let emitAt = DealTiming.startDelay
                 + Double(emission) * DealTiming.emitInterval
             let landAt = emitAt + DealTiming.flightDuration
-            if emission % 4 == 0 {
+            // 音效节流到每 8 手一次（v2.0.14）：发牌期主线程
+            // 周期性工作越少，displayLink 回调间隔越均匀
+            if emission % 8 == 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + emitAt) { [weak self] in
                     guard let self = self, self.gameToken == token,
                           self.phase == .dealing else { return }
@@ -405,14 +407,15 @@ final class GameViewModel: ObservableObject {
                 }
             }
         }
-        // 落牌计数按轮批量更新（14 次而非 56 次），且计数在独立
-        // DealCounter 里，只有徽章小标签重排，整桌不重建（v2.0.11）。
-        for round in 0..<14 {
-            let lastEmission = round * 4 + 3
+        // 落牌计数批量更新（v2.0.14 再减半：7 次，每次 +4 张），
+        // 且计数在独立 DealCounter 里，只有徽章小标签重排，
+        // 整桌不重建。发牌期主线程周期性发布越少越稳。
+        for round in 0..<7 {
+            let lastEmission = round * 8 + 7
             let landAt = DealTiming.startDelay
                 + Double(lastEmission) * DealTiming.emitInterval
                 + DealTiming.flightDuration
-            let count = min(27, (round + 1) * 2)
+            let count = min(27, (round + 1) * 4)
             DispatchQueue.main.asyncAfter(deadline: .now() + landAt) { [weak self] in
                 guard let self = self, self.gameToken == token,
                       self.phase == .dealing else { return }

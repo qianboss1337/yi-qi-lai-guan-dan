@@ -180,8 +180,11 @@ struct TableView: View {
         .onAppear { scheduleExtras() }
         .onChange(of: vm.phase) { _, newPhase in
             if newPhase == .dealing {
-                extrasReady = false
-                scheduleExtras()
+                // 已建好的手牌/操作区不要每局拆掉重建（v2.0.14）：
+                // 重建 27 张带阴影牌面压在发牌中段，是帧率低点
+                // 之一；保留视图树、发牌期仅透明即可。只有首局
+                // 还没建过时才延后到发牌中段建。
+                if !extrasReady { scheduleExtras() }
             } else {
                 extrasReady = true
             }

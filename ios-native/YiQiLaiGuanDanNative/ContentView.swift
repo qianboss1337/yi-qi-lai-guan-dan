@@ -33,7 +33,7 @@ struct ContentView: View {
                 }
 
                 if settings.fps {
-                    // 独立子视图持有帧率计：每 0.5 秒的 FPS 更新
+                    // 独立子视图持有帧率计：每 1 秒的 FPS 更新
                     // 只重排这个小标签，不触发整桌重排（防发牌掉帧）
                     FPSLabelView()
                         .allowsHitTesting(false)
@@ -154,15 +154,20 @@ private struct FPSLabelView: View {
     }
 }
 
-/// 帧率计（v2.0.13 朴素重写）：
+/// 帧率计（v2.0.14 乱跳修复）：
 /// 全局单例、只有一个 CADisplayLink（首页/牌桌共用，不叠加计数）。
-/// 算法最朴素：每回调计数 +1，每满 0.5 秒用 CACurrentMediaTime
-/// 的实际流逝时间算 fps = 帧数 / 流逝秒数，清零重计；显示整数
-/// 并钳制 0–120。上一版逐帧时间戳滚动窗口在主线程卡顿后恢复时
-/// 窗口内帧距忽密忽疏，数值在 52–120 间大幅跳动，看着很不稳定；
-/// 朴素整段计数 + 轻微 EMA 平滑后显示稳定，且真卡顿时仍会真实
-/// 下降（不造假）。口径：displayLink 回调节奏 ≈ 实际呈现刷新率；
-/// ProMotion 静止降刷是系统省电，动画期间数值才代表流畅度。
+/// 乱跳根源：v2.0.13 的 preferredFrameRateRange 是 60–120 自适应，
+/// ProMotion 会按内容在 60/80/90/100/120Hz 间自行降刷——发牌动画
+/// 由 Core Animation 在渲染服务器驱动，主线程回调率被系统降到
+/// 哪一档就显示哪一档，看着乱跳，其实不等于掉帧。现在计数器
+/// 启用期间强制请求 min=max=preferred=120 满刷（只在用户打开
+/// 帧率显示时生效，关掉即释放），回调率只受主线程真卡顿影响。
+/// 算法：每回调计数 +1，每满 1 秒用 CACurrentMediaTime 实际
+/// 流逝时间算 fps = 帧数 / 流逝秒数，清零重计，钳制 0–120；
+/// EMA 加重平滑（旧值权重 0.65）+ 变化小于 2 不发布，发布
+/// 频率 ≤1 次/秒且只重排独立小标签，不形成刷新反馈环。
+/// 真卡顿时原始值持续走低，显示会在两三个窗口内真实降下来，
+/// 不造假固定 120。
 final class FPSMeter: NSObject, ObservableObject {
     static let shared = FPSMeter()
 
@@ -182,11 +187,13 @@ final class FPSMeter: NSObject, ObservableObject {
             windowStart = CACurrentMediaTime()
             let displayLink = CADisplayLink(target: self,
                                             selector: #selector(tick))
-            // 解锁 ProMotion 120Hz（配合 Info.plist 的
-            // CADisableMinimumFrameDurationOnPhone）
+            // 强制满刷 120Hz（配合 Info.plist 的
+            // CADisableMinimumFrameDurationOnPhone）：min 也设 120，
+            // 不让 ProMotion 按内容自适应降到 80/90/100Hz 档位，
+            // 否则发牌时回调率随系统档位跳、显示跟着乱跳。
             if #available(iOS 15.0, *) {
                 displayLink.preferredFrameRateRange = CAFrameRateRange(
-                    minimum: 60, maximum: 120, preferred: 120)
+                    minimum: 120, maximum: 120, preferred: 120)
             }
             displayLink.add(to: .main, forMode: .common)
             link = displayLink
@@ -203,14 +210,14 @@ final class FPSMeter: NSObject, ObservableObject {
         frameCount += 1
         let now = CACurrentMediaTime()
         let elapsed = now - windowStart
-        guard elapsed >= 0.5 else { return }
+        guard elapsed >= 1.0 else { return }
         let raw = Double(frameCount) / elapsed
         frameCount = 0
         windowStart = now
-        // 轻微 EMA：显示稳定，但持续卡顿时两三个窗口内就会真实降下来
-        smoothed = smoothed == 0 ? raw : smoothed * 0.45 + raw * 0.55
+        // 加重 EMA + 死区：小幅抖动不发布，持续卡顿时仍真实下降
+        smoothed = smoothed == 0 ? raw : smoothed * 0.65 + raw * 0.35
         let value = min(120, max(0, Int(smoothed.rounded())))
-        if value != fps {
+        if abs(value - fps) >= 2 {
             fps = value
         }
     }
