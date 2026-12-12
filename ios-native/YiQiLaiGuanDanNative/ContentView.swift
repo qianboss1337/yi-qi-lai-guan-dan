@@ -8,6 +8,7 @@ struct ContentView: View {
     @ObservedObject var settings: AppSettings
 
     @State private var seenLandscape = false
+    @State private var showLaunch = true
     @State private var showRules = false
     @State private var showSettings = false
     @StateObject private var fpsMeter = FPSMeter()
@@ -25,6 +26,7 @@ struct ContentView: View {
                     HomeView(vm: vm,
                              onRules: { showRules = true },
                              onSettings: { showSettings = true })
+                        .scaleEffect(showLaunch ? 0.985 : 1.0)
                 } else {
                     TableView(vm: vm, settings: settings,
                               onRules: { showRules = true },
@@ -64,6 +66,19 @@ struct ContentView: View {
                     RotateHintView()
                         .transition(.opacity)
                         .zIndex(20)
+                }
+
+                // 启动动画最上层：播完/点按后淡出+轻微放大，
+                // 露出首页（竖屏首次则顺接旋转提示，不打架）
+                if showLaunch {
+                    LaunchView {
+                        withAnimation(.easeInOut(duration: 0.55)) {
+                            showLaunch = false
+                        }
+                    }
+                    .transition(.opacity
+                        .combined(with: .scale(scale: 1.05)))
+                    .zIndex(30)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
