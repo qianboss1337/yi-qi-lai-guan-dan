@@ -881,11 +881,11 @@ private struct DealOverlayView: View {
                 }
 
                 if elapsed >= DealTiming.firstMarkStart, vm.firstMarkSeat >= 0 {
-                    let pop = easeOutCubic(
-                        (elapsed - DealTiming.firstMarkStart) / 0.24)
                     FirstMarkView()
-                        .scaleEffect(CGFloat(0.6 + 0.4 * pop))
-                        .opacity(pop)
+                        .scaleEffect(CGFloat(0.6 + 0.4 * easeOutCubic(
+                            (elapsed - DealTiming.firstMarkStart) / 0.24)))
+                        .opacity(easeOutCubic(
+                            (elapsed - DealTiming.firstMarkStart) / 0.24))
                         .position(firstMarkPosition(seat: vm.firstMarkSeat,
                                                     w: w, h: h,
                                                     handTop: handTop))
@@ -1003,42 +1003,49 @@ private struct DealOverlayView: View {
             + Double(pairOffset) * 0.035
         let p = clamp01((elapsed - start) / DealTiming.flightDuration)
         if p > 0 {
-            let finalPos = ownCardFinalPosition(index: index, w: w,
-                                                cardW: cardW,
-                                                handTop: handTop, handH: handH)
-            // 落入时先在抬高、微倾、略放大的一排，理牌时滑入定位
-            let raisedPos = CGPoint(
-                x: w / 2 + (finalPos.x - w / 2) * 0.97,
-                y: finalPos.y - 28)
-            let settle = easeInOut((elapsed - DealTiming.settleStart)
-                                   / (DealTiming.settleEnd - DealTiming.settleStart))
-            let tilt = Double((index % 5) - 2) * 2.2
-            let pos: CGPoint
-            let rotation: Double
-            let scale: CGFloat
-            if p < 1 {
-                let e = easeOutCubic(p)
-                let deck = deckPosition(w: w, h: h)
-                let control = CGPoint(
-                    x: (deck.x + raisedPos.x) / 2
-                        + CGFloat((index % 3) - 1) * 26,
-                    y: min(deck.y, raisedPos.y) - 46)
-                pos = bezier(deck, control, raisedPos, e)
-                rotation = Double(lerp(-16, CGFloat(tilt), e))
-                scale = lerp(0.78, 1.07, e) + CGFloat(sin(p * Double.pi)) * 0.10
-            } else {
-                pos = CGPoint(x: lerp(raisedPos.x, finalPos.x, settle),
-                              y: lerp(raisedPos.y, finalPos.y, settle))
-                rotation = tilt * (1 - settle)
-                scale = lerp(1.07, 1.0, settle)
-            }
+            let layout = ownCardLayout(index: index, p: p, elapsed: elapsed,
+                                       w: w, h: h, cardW: cardW,
+                                       handTop: handTop, handH: handH)
             CardView(card: hand[index], width: cardW, selected: false,
                      levelRank: vm.roundLevel)
-                .rotationEffect(.degrees(rotation))
-                .scaleEffect(scale)
-                .position(pos)
+                .rotationEffect(.degrees(layout.rotation))
+                .scaleEffect(layout.scale)
+                .position(layout.pos)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// 自己手牌在发牌中的位置/转角/缩放（纯计算，非 ViewBuilder）。
+    private func ownCardLayout(index: Int, p: Double, elapsed: Double,
+                               w: CGFloat, h: CGFloat, cardW: CGFloat,
+                               handTop: CGFloat, handH: CGFloat)
+        -> (pos: CGPoint, rotation: Double, scale: CGFloat) {
+        let finalPos = ownCardFinalPosition(index: index, w: w,
+                                            cardW: cardW,
+                                            handTop: handTop, handH: handH)
+        // 落入时先在抬高、微倾、略放大的一排，理牌时滑入定位
+        let raisedPos = CGPoint(
+            x: w / 2 + (finalPos.x - w / 2) * 0.97,
+            y: finalPos.y - 28)
+        let settle = easeInOut((elapsed - DealTiming.settleStart)
+                               / (DealTiming.settleEnd - DealTiming.settleStart))
+        let tilt = Double((index % 5) - 2) * 2.2
+        if p < 1 {
+            let e = easeOutCubic(p)
+            let deck = deckPosition(w: w, h: h)
+            let control = CGPoint(
+                x: (deck.x + raisedPos.x) / 2
+                    + CGFloat((index % 3) - 1) * 26,
+                y: min(deck.y, raisedPos.y) - 46)
+            return (pos: bezier(deck, control, raisedPos, e),
+                    rotation: Double(lerp(-16, CGFloat(tilt), e)),
+                    scale: lerp(0.78, 1.07, e)
+                        + CGFloat(sin(p * Double.pi)) * 0.10)
+        }
+        return (pos: CGPoint(x: lerp(raisedPos.x, finalPos.x, settle),
+                             y: lerp(raisedPos.y, finalPos.y, settle)),
+                rotation: tilt * (1 - settle),
+                scale: lerp(1.07, 1.0, settle))
     }
 
     /// 与 normalHand 完全一致的最终落点，保证播完无缝衔接真实手牌。
