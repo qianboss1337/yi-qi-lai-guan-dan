@@ -17,6 +17,7 @@ struct ContentView: View {
         // backdrop/panel 分离 transition + bridge 的 withAnimation 驱动，
         // 这里不再叠加 .animation，避免双重动画打架。
         .ignoresSafeArea()
-        .background(Color(red: 0.02, green: 0.23, blue: 0.20))
+        // 与旋转遮罩/WebView 同为游戏深色，旋转露边不闪色。
+        .background(Color(red: 0.03, green: 0.07, blue: 0.15))
     }
 }
