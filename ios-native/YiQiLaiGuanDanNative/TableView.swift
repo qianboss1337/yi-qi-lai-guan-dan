@@ -60,13 +60,13 @@ struct TableView: View {
                     .onTapGesture { vm.clearSelection() }
 
                 // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘。
-                // v2.0.32 Hayden 追加：级牌框与播报栏继续往左移，
-                // 靠左边缘留白最小——级牌框固定宽 160、左缘贴
-                // 安全区 6pt（坐标已在安全区内，灵动岛不遮挡，
-                // 与左上 FPS 上下错开不重叠）。
+                // v2.0.33 Hayden 再次强调继续往左移：级牌框与
+                // 播报栏左缘贴安全区最左（2pt，坐标已在安全区
+                // 内，灵动岛在左或右都不遮挡），两框间距收紧
+                // 到 4pt；边框效果同步成同一套精美样式。
                 levelPanel
                     .frame(width: 160, alignment: .leading)
-                    .position(x: 6 + 80, y: 64)
+                    .position(x: 2 + 80, y: 64)
                     .zIndex(30)
                 topRightButtons
                     .position(x: w - margin - 156,
@@ -103,16 +103,15 @@ struct TableView: View {
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
-                    // 播报栏（v2.0.31 左侧顶部留白，v2.0.32
-                    // Hayden 追加继续往左移）：横屏紧贴级牌框
-                    // 右侧（级牌框右缘 166 + 间隔 6，宽 176，
-                    // 左家头像上方顶部空白带），不重叠级牌框/
-                    // 帧率（左上）/左家头像/对家徽章；竖屏放
-                    // 级牌框下方、左缘同样贴安全区 6pt。
-                    // 双层金边样式保持。
+                    // 播报栏（v2.0.33 继续往左移到极限）：横屏
+                    // 紧贴级牌框右侧（级牌框左缘 2 + 宽 160 +
+                    // 间隔 4，宽 176，左家头像上方顶部空白带），
+                    // 不重叠级牌框/帧率/左家头像/对家徽章；
+                    // 竖屏放级牌框下方、左缘同样贴安全区 2pt。
+                    // 边框与级牌框同步同一套样式。
                     messagePill(width: landscape ? 176 : 224)
-                        .position(x: landscape ? 166 + 6 + 88
-                                               : 6 + 112,
+                        .position(x: landscape ? 2 + 160 + 4 + 88
+                                               : 2 + 112,
                                   y: landscape ? 62 : 124)
                         .zIndex(80)
                 }
@@ -328,10 +327,8 @@ struct TableView: View {
                 .foregroundStyle(Theme.cream.opacity(0.85))
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Theme.navy.opacity(0.82), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(Theme.gold.opacity(0.65), lineWidth: 1))
+        .padding(.vertical, 9)
+        .modifier(InfoPanelStyle())
     }
 
     private var topRightButtons: some View {
@@ -381,18 +378,7 @@ struct TableView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
         .frame(width: width, alignment: .leading)
-        .background(
-            LinearGradient(colors: [Theme.navyLight.opacity(0.92),
-                                    Theme.navyDeep.opacity(0.94)],
-                           startPoint: .top, endPoint: .bottom),
-            in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .strokeBorder(Theme.goldGradient, lineWidth: 1.8))
-        .overlay(RoundedRectangle(cornerRadius: 10.5)
-            .strokeBorder(Theme.gold.opacity(0.38), lineWidth: 0.8)
-            .padding(3.5))
-        .shadow(color: Theme.gold.opacity(0.35), radius: 9, y: 2)
-        .shadow(color: .black.opacity(0.45), radius: 6, y: 3)
+        .modifier(InfoPanelStyle())
         .allowsHitTesting(false)
         .transition(.opacity.combined(with: .offset(y: -6)))
     }
@@ -1187,6 +1173,27 @@ struct TableView: View {
             .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
             .position(x: w / 2, y: h / 2)
         }
+    }
+}
+
+/// 左上角信息框统一边框样式（v2.0.33 Hayden 要求同步）：
+/// 级牌信息框与播报栏共用同一套——深蓝渐变底、双层金边
+/// （外粗内细）、圆角 14、微光阴影，像一套组件。
+private struct InfoPanelStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(
+                LinearGradient(colors: [Theme.navyLight.opacity(0.92),
+                                        Theme.navyDeep.opacity(0.94)],
+                               startPoint: .top, endPoint: .bottom),
+                in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Theme.goldGradient, lineWidth: 1.8))
+            .overlay(RoundedRectangle(cornerRadius: 10.5)
+                .strokeBorder(Theme.gold.opacity(0.38), lineWidth: 0.8)
+                .padding(3.5))
+            .shadow(color: Theme.gold.opacity(0.35), radius: 9, y: 2)
+            .shadow(color: .black.opacity(0.45), radius: 6, y: 3)
     }
 }
 
