@@ -1,4 +1,6 @@
 import SwiftUI
+import CoreMotion
+import UIKit
 
 /// 首页：标题 + 9 张漂浮牌（缓慢浮动旋转，可拖动）+ 模式按钮 + 版本号。
 struct HomeView: View {
@@ -37,7 +39,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.8")
+                        Text("v2.0.9")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)
@@ -192,6 +194,8 @@ private struct FloatingCardsView: View {
         var radius: CGFloat
     }
     @State private var particles: [Particle] = []
+    @StateObject private var gravity = GravitySensor()
+    @Environment(\.scenePhase) private var scenePhase
     @State private var lastSpawnPos: CGPoint? = nil
 
     private var cardWidth: CGFloat { min(64, max(42, size.width * 0.075)) }
@@ -252,6 +256,15 @@ private struct FloatingCardsView: View {
             }
             .onChange(of: timeline.date) { _, now in
                 step(now: now)
+            }
+            .onAppear { gravity.start() }
+            .onDisappear { gravity.stop() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    gravity.start()
+                } else {
+                    gravity.stop()
+                }
             }
         }
     }
@@ -414,14 +427,33 @@ private struct FloatingCardsView: View {
             if Double.random(in: 0..<1) < Double(dt) * 0.22 {
                 targets[i] = CGFloat.random(in: 30...52)
             }
-            // 速度向各自目标速度靠拢（每张牌快慢不同）
-            let speed = hypot(v.dx, v.dy)
-            if speed > 0.01 {
-                let newSpeed = speed + (targets[i] - speed) * min(1, dt * 0.8)
-                v = CGVector(dx: v.dx / speed * newSpeed,
-                             dy: v.dy / speed * newSpeed)
+            // 陀螺仪重力：倾斜手机牌朝倾斜方向加速漂移，带惯性阻尼；
+            // 回正后重力消失，恢复无规则随意飘（拖动中的牌不受影响，
+            // 本循环已跳过 dragging）
+            let g = gravity.screenGravity
+            let gMag = hypot(g.dx, g.dy)
+            if gMag > 0.04 {
+                v.dx += g.dx * 300 * dt
+                v.dy += g.dy * 300 * dt
+                // 轻阻尼防无限加速，上限钳制手感自然
+                let damp = exp(-0.55 * Double(dt))
+                v.dx *= CGFloat(damp)
+                v.dy *= CGFloat(damp)
+                let sp = hypot(v.dx, v.dy)
+                if sp > 330 {
+                    v = CGVector(dx: v.dx / sp * 330, dy: v.dy / sp * 330)
+                }
+                rotVel[i] += Double(g.dx) * 14 * Double(dt)
             } else {
-                v = randomVelocity()
+                // 无倾斜：速度向各自目标速度靠拢（每张牌快慢不同）
+                let speed = hypot(v.dx, v.dy)
+                if speed > 0.01 {
+                    let newSpeed = speed + (targets[i] - speed) * min(1, dt * 0.8)
+                    v = CGVector(dx: v.dx / speed * newSpeed,
+                                 dy: v.dy / speed * newSpeed)
+                } else {
+                    v = randomVelocity()
+                }
             }
 
             // 中央区柔和排斥：飘进去会被慢慢推开，不长久遮挡标题按钮
@@ -470,5 +502,81 @@ private struct FloatingCardsView: View {
         rotations = rot
         rotVels = rotVel
         targetSpeeds = targets
+    }
+}
+
+/// 陀螺仪重力感应：CoreMotion deviceMotion 的 gravity 向量，
+/// 低通滤波防抖，映射到当前界面坐标系（左右横屏方向都正确）。
+/// 输出为相对「正持手机」的倾斜分量：正持时约 (0,0)，
+/// 朝某方向倾斜时该方向分量为正。无传感器时恒为零，优雅降级。
+final class GravitySensor: ObservableObject {
+    /// 界面坐标系倾斜重力（x 向右为正，y 向下为正，量级约 0...1）。
+    private(set) var screenGravity: CGVector = .zero
+
+    private let manager = CMMotionManager()
+    private var smoothed: (x: Double, y: Double, z: Double) = (0, 0, 0)
+    private var hasSample = false
+
+    func start() {
+        guard manager.isDeviceMotionAvailable,
+              !manager.isDeviceMotionActive else { return }
+        manager.deviceMotionUpdateInterval = 1.0 / 30.0
+        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let self = self, let motion = motion else { return }
+            let g = motion.gravity
+            if self.hasSample {
+                let a = 0.18   // 低通滤波，防抖且跟手
+                self.smoothed.x += (g.x - self.smoothed.x) * a
+                self.smoothed.y += (g.y - self.smoothed.y) * a
+                self.smoothed.z += (g.z - self.smoothed.z) * a
+            } else {
+                self.smoothed = (g.x, g.y, g.z)
+                self.hasSample = true
+            }
+            self.screenGravity = Self.mapToScreen(
+                gx: self.smoothed.x, gy: self.smoothed.y,
+                gz: self.smoothed.z)
+        }
+    }
+
+    func stop() {
+        manager.stopDeviceMotionUpdates()
+        screenGravity = .zero
+        hasSample = false
+    }
+
+    /// 设备坐标 gravity → 界面倾斜分量。
+    /// 设备坐标：x 向右、y 向上（竖屏参考系）；gravity 指向地面，
+    /// 正持竖屏时约 (0,-1,0)。先按界面方向旋转到屏幕坐标
+    /// （sx 向右、sy 向下），再减去正持基线 (0,1)，
+    /// 得到纯倾斜分量；手机平放（|gz| 大）时不产生漂移。
+    private static func mapToScreen(gx: Double, gy: Double,
+                                    gz: Double) -> CGVector {
+        if abs(gz) > 0.85 { return .zero }
+        let orientation = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.interfaceOrientation ?? .portrait
+        let sx: Double
+        let sy: Double
+        switch orientation {
+        case .landscapeLeft:
+            // 设备顶边朝左：界面右 = 设备 +y，界面下 = 设备 +x
+            sx = gy; sy = gx
+        case .landscapeRight:
+            // 设备顶边朝右：界面右 = 设备 -y，界面下 = 设备 -x
+            sx = -gy; sy = -gx
+        case .portraitUpsideDown:
+            sx = -gx; sy = gy
+        default:
+            sx = gx; sy = -gy
+        }
+        // 减正持基线 + 死区，轻微手抖不漂移
+        var dx = sx
+        var dy = sy - 1
+        if abs(dx) < 0.03 { dx = 0 }
+        if abs(dy) < 0.03 { dy = 0 }
+        // 平放程度缩放：越接近平放重力感应越弱
+        let scale = max(0, 1 - abs(gz))
+        return CGVector(dx: CGFloat(dx * scale), dy: CGFloat(dy * scale))
     }
 }

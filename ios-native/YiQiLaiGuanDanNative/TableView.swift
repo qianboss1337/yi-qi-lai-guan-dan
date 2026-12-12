@@ -16,6 +16,10 @@ struct TableView: View {
 
     // 滑动选牌：本次手势已划过的牌，避免重复切换
     @State private var dragVisited: Set<Int> = []
+    @State private var groupedDragVisited: Set<Int> = []
+    @State private var groupedDragStart: Date? = nil
+    @State private var groupedDragStartCol: Int = -1
+    @State private var groupedDragMoved: Bool = false
 
     // 炸弹特效动画
     @State private var bombScale: CGFloat = 0.5
@@ -300,6 +304,16 @@ struct TableView: View {
             .overlay(Circle().strokeBorder(
                 isCurrent ? Theme.goldLight : Theme.gold.opacity(0.6),
                 lineWidth: isCurrent ? 3 : 1.4))
+            .overlay(alignment: .topTrailing) {
+                // 剩余 ≤10 张警报灯：贴头像右上角闪烁（固定节奏，
+                // 不随牌数变少加速），出完/新一局自动消失
+                if handCount(seat) <= 10 && handCount(seat) > 0
+                    && vm.phase != .dealing
+                    && finishLabel(seat) == nil {
+                    AlarmLightView()
+                        .offset(x: 7, y: -7)
+                }
+            }
             .shadow(color: isCurrent ? Theme.gold.opacity(0.8) : .black.opacity(0.4),
                     radius: isCurrent ? 10 : 3)
 
@@ -612,43 +626,69 @@ struct TableView: View {
                 .onEnded { _ in dragVisited.removeAll() })
     }
 
-    /// 一键理分组显示（简化版）：按点数分列，同点数竖向叠放，
-    /// 列底小标签标牌型（炸弹/三张/对子/单张/王）。点按切换选中。
+    /// 一键理分组显示（v2.0.9）：按 AI.groupHand 的牌型组合分列，
+    /// 组内横向错开叠放（每张露出点数+花色角标，炸弹能数清张数），
+    /// 整排铺满安全区可用宽度，列间距/错开步距随组数自适应；
+    /// 牌面大小不变。短按整组选、长按选单张、滑动逐组选。
     private func groupedHand(width: CGFloat, cardW: CGFloat, handH: CGFloat) -> some View {
-        let groups = groupedColumns()
+        let groups = vm.groupedGroups.isEmpty
+            ? myHand.map { [$0] } : vm.groupedGroups
         let cols = max(groups.count, 1)
         let avail = width - 24
-        // 堆叠偏移随最高列自适应：总堆叠高度封顶 30pt（牌面尺寸不变），
-        // 炸弹列再高也不冲出牌桌、不压住上方徽章与按钮
-        let maxRows = max(groups.map { $0.cards.count }.max() ?? 1, 1)
-        let rowStep: CGFloat = maxRows > 1
-            ? min(12, 30 / CGFloat(maxRows - 1)) : 0
-        let step: CGFloat = cols > 1
-            ? min(cardW * 0.92, (avail - cardW) / CGFloat(cols - 1))
-            : 0
-        let totalW = cardW + CGFloat(cols - 1) * step
-        let startX = (width - totalW) / 2
+        let extraCards = groups.reduce(0) { $0 + max(0, $1.count - 1) }
+        // 组内错开步距：理想露出角标（约 0.36 倍牌宽），
+        // 总宽超限时先收步距、再收列间距，始终铺满但不叠死
+        var inStep: CGFloat = cardW * 0.36
+        var gap: CGFloat = 10
+        func totalWidth() -> CGFloat {
+            CGFloat(cols) * cardW + CGFloat(extraCards) * inStep
+                + CGFloat(max(0, cols - 1)) * gap
+        }
+        if totalWidth() > avail && extraCards > 0 {
+            inStep = max(cardW * 0.24,
+                         (avail - CGFloat(cols) * cardW
+                          - CGFloat(max(0, cols - 1)) * gap)
+                         / CGFloat(extraCards))
+        }
+        if totalWidth() > avail && cols > 1 {
+            gap = max(3, (avail - CGFloat(cols) * cardW
+                          - CGFloat(extraCards) * inStep)
+                      / CGFloat(cols - 1))
+        }
+        if totalWidth() > avail && extraCards > 0 {
+            inStep = max(9, (avail - CGFloat(cols) * cardW
+                             - CGFloat(max(0, cols - 1)) * gap)
+                         / CGFloat(extraCards))
+        }
+        // 组少时把剩余宽度摊进列间距，整排舒展铺满
+        if totalWidth() < avail && cols > 1 {
+            gap += (avail - totalWidth()) / CGFloat(cols - 1)
+        }
+        let groupWidths = groups.map {
+            cardW + CGFloat(max(0, $0.count - 1)) * inStep
+        }
+        var groupX: [CGFloat] = []
+        var cursor = (width - totalWidth()) / 2
+        for gw in groupWidths {
+            groupX.append(cursor)
+            cursor += gw + gap
+        }
+        let baseY = handH - 22 - cardW * 0.71
         return ZStack {
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { vm.clearSelection() }
             ForEach(Array(groups.enumerated()), id: \.offset) { colIndex, group in
-                let cx = startX + CGFloat(colIndex) * step + cardW / 2
-                ForEach(Array(group.cards.enumerated()), id: \.offset) { row, card in
+                let gx = groupX[colIndex]
+                ForEach(Array(group.enumerated()), id: \.offset) { row, card in
                     let isSel = vm.selected.contains(card.id)
-                    // 列底对齐、向上叠放，底部给标签留位
-                    let baseY = handH - 20 - cardW * 0.71
-                    let rowY = baseY - CGFloat(group.cards.count - 1 - row) * rowStep
                     CardView(card: card, width: cardW, selected: isSel,
                              levelRank: vm.roundLevel)
-                        .position(x: cx, y: rowY - (isSel ? 6 : 0))
-                        .onTapGesture {
-                            guard !vm.trustee else { return }
-                            vm.toggleSelect(card)
-                            SoundManager.shared.click()
-                        }
+                        .position(x: gx + CGFloat(row) * inStep + cardW / 2,
+                                  y: baseY - (isSel ? 12 : 0))
+                        .zIndex(Double(colIndex * 16 + row))
+                        .animation(.easeOut(duration: 0.14), value: isSel)
                 }
-                Text(group.label)
+                Text(groupLabel(group))
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(Theme.goldLight)
                     .padding(.horizontal, 6)
@@ -656,42 +696,92 @@ struct TableView: View {
                     .background(Color.black.opacity(0.45), in: Capsule())
                     .overlay(Capsule().strokeBorder(Theme.gold.opacity(0.5),
                                                     lineWidth: 0.8))
-                    .position(x: cx, y: handH - 9)
+                    .position(x: gx + groupWidths[colIndex] / 2,
+                              y: handH - 10)
+                    .zIndex(500)
             }
         }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    guard !vm.trustee else { return }
+                    let col = columnIndex(at: value.location.x,
+                                          groupX: groupX,
+                                          groupWidths: groupWidths)
+                    if groupedDragStart == nil {
+                        groupedDragStart = Date()
+                        groupedDragStartCol = col
+                        groupedDragMoved = false
+                        groupedDragVisited = []
+                    }
+                    guard col >= 0 else { return }
+                    if col != groupedDragStartCol {
+                        groupedDragMoved = true
+                    }
+                    // 滑动进入新列：整组选中（第一列等松手判定
+                    // 短按整组 / 长按单张，避免误选）
+                    if groupedDragMoved && !groupedDragVisited.contains(col) {
+                        if groupedDragVisited.isEmpty
+                            && groupedDragStartCol >= 0 {
+                            vm.toggleSelectGroup(groups[groupedDragStartCol])
+                            groupedDragVisited.insert(groupedDragStartCol)
+                        }
+                        groupedDragVisited.insert(col)
+                        vm.toggleSelectGroup(groups[col])
+                    }
+                }
+                .onEnded { value in
+                    defer {
+                        groupedDragStart = nil
+                        groupedDragStartCol = -1
+                        groupedDragMoved = false
+                        groupedDragVisited = []
+                    }
+                    guard !vm.trustee, !groupedDragMoved,
+                          groupedDragStartCol >= 0,
+                          groupedDragStartCol < groups.count else { return }
+                    let duration = groupedDragStart
+                        .map { Date().timeIntervalSince($0) } ?? 0
+                    let group = groups[groupedDragStartCol]
+                    if duration >= 0.4 {
+                        // 长按：选单张（按落点在组内的错开位置定位）
+                        let gx = groupX[groupedDragStartCol]
+                        let raw = inStep > 0
+                            ? Int((value.location.x - gx) / inStep) : 0
+                        let row = min(max(raw, 0), group.count - 1)
+                        vm.toggleSelect(group[row])
+                    } else {
+                        // 短按：整组选/取消
+                        vm.toggleSelectGroup(group)
+                    }
+                })
     }
 
-    private struct HandGroup {
-        var cards: [Card]
-        var label: String
-    }
-
-    private func groupedColumns() -> [HandGroup] {
-        var order: [Int] = []
-        var map: [Int: [Card]] = [:]
-        for card in myHand {
-            let key = card.joker != 0 ? 100 + card.joker : card.rank
-            if map[key] == nil {
-                order.append(key)
-                map[key] = []
+    private func columnIndex(at x: CGFloat, groupX: [CGFloat],
+                             groupWidths: [CGFloat]) -> Int {
+        for i in groupX.indices {
+            if x >= groupX[i] - 4 && x <= groupX[i] + groupWidths[i] + 4 {
+                return i
             }
-            map[key]?.append(card)
         }
-        return order.map { key in
-            let cards = map[key] ?? []
-            let label: String
-            if key >= 100 {
-                label = cards.count >= 2 ? "王炸" : "王"
-            } else if cards.count >= 4 {
-                label = "炸弹"
-            } else if cards.count == 3 {
-                label = "三张"
-            } else if cards.count == 2 {
-                label = "对子"
-            } else {
-                label = "单张"
-            }
-            return HandGroup(cards: cards, label: label)
+        return -1
+    }
+
+    private func groupLabel(_ group: [Card]) -> String {
+        guard let info = Rules.analyze(group, level: vm.roundLevel) else {
+            return "单张"
+        }
+        switch info.type {
+        case .jokerBomb: return "天王炸"
+        case .bomb: return "\(group.count)张炸弹"
+        case .sflush: return "同花顺"
+        case .trioSeq: return "钢板"
+        case .pairSeq: return "连对"
+        case .full: return "三带二"
+        case .straight: return "顺子"
+        case .trio: return "三张"
+        case .pair: return "对子"
+        case .single: return "单张"
         }
     }
 
@@ -711,7 +801,7 @@ struct TableView: View {
         case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
         case 2: return CGPoint(x: w / 2, y: h * 0.31)
         case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
+        default: return CGPoint(x: w / 2 - 128, y: handTop - 66)
         }
     }
 
@@ -785,6 +875,40 @@ struct TableView: View {
                 .strokeBorder(Theme.goldBorder, lineWidth: 1.8))
             .shadow(color: .black.opacity(0.6), radius: 22, y: 10)
             .position(x: w / 2, y: h / 2)
+        }
+    }
+}
+
+/// 剩余 10 张警报灯：红色圆灯固定节奏呼吸闪烁（独立视图，
+/// 系统动画驱动不逐帧重排，不增加掉帧）。
+struct AlarmLightView: View {
+    @State private var lit = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(Color.red.opacity(0.35))
+                .frame(width: 26, height: 26)
+                .scaleEffect(lit ? 1.25 : 0.85)
+            Circle()
+                .fill(LinearGradient(
+                    colors: [Color(red: 1.0, green: 0.45, blue: 0.40),
+                             Color(red: 0.85, green: 0.08, blue: 0.10)],
+                    startPoint: .top, endPoint: .bottom))
+                .frame(width: 17, height: 17)
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.6))
+            Image(systemName: "exclamationmark")
+                .font(.system(size: 10, weight: .black))
+                .foregroundStyle(.white)
+        }
+        .opacity(lit ? 1.0 : 0.35)
+        .shadow(color: Color.red.opacity(lit ? 0.85 : 0.25), radius: 7)
+        .allowsHitTesting(false)
+        .onAppear {
+            withAnimation(.easeInOut(duration: 0.55)
+                .repeatForever(autoreverses: true)) {
+                lit = true
+            }
         }
     }
 }

@@ -380,7 +380,7 @@ final class DealCanvasView: UIView {
         case 1: return CGPoint(x: w * 0.27, y: h * 0.38)
         case 2: return CGPoint(x: w / 2, y: h * 0.31)
         case 3: return CGPoint(x: w * 0.73, y: h * 0.38)
-        default: return CGPoint(x: w / 2 + 16, y: handTop - 66)
+        default: return CGPoint(x: w / 2 - 128, y: handTop - 66)
         }
     }
 

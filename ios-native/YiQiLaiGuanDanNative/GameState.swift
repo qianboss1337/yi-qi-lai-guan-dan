@@ -132,6 +132,7 @@ final class GameViewModel: ObservableObject {
     @Published var bombFx: String = ""                  // 炸弹/同花顺等特效文字，空=无
     @Published var bubble: [Int: String] = [:]          // 每座位气泡台词文字
     @Published var grouped: Bool = false                // 理牌分组模式开关
+    @Published var groupedGroups: [[Card]] = []        // 一键理分组结果（缓存，显示层直接用）
     @Published var dealStartedAt: Date = Date()         // 本局发牌动画起点
     @Published var dealtCounts: [Int] = [0, 0, 0, 0]    // 发牌中各家已落牌数
     @Published var firstMarkSeat: Int = -1              // 首出标记座位（首手出/不出后消失）
@@ -159,6 +160,7 @@ final class GameViewModel: ObservableObject {
     private var countdownTimer: Timer? = nil
     private var aiWork: DispatchWorkItem? = nil
     private var dealWork: DispatchWorkItem? = nil
+    private var alarmPlayedSeats: Set<Int> = []   // 本局已响过 10 张警报的座位
     private var hintIdx: Int = 0
     private var sfCycleSuit: Int = -1
     private var sfCycleIdx: Int = 0
@@ -325,6 +327,8 @@ final class GameViewModel: ObservableObject {
         sfCycleSuit = -1; sfCycleIdx = 0; sfCycleSig = ""
         lastPassKey = [:]
         grouped = false
+        groupedGroups = []
+        alarmPlayedSeats = []
         bombFx = ""
         bubble = [:]
         tributeNote = ""
@@ -646,8 +650,19 @@ final class GameViewModel: ObservableObject {
     // MARK: 出牌 / 不出
 
     private func removeCards(seat: Int, cards: [Card]) {
+        let before = hands[seat].count
         let ids = Set(cards.map { $0.id })
         hands[seat] = hands[seat].filter { !ids.contains($0.id) }
+        // 首次降到 10 张及以下：警报提示音（每人每局只响一次）
+        if before > 10 && hands[seat].count <= 10
+            && !hands[seat].isEmpty && !alarmPlayedSeats.contains(seat) {
+            alarmPlayedSeats.insert(seat)
+            SoundManager.shared.alarmSound()
+        }
+        if seat == 0 && grouped {
+            groupedGroups = AI.groupHand(hand: hands[0], level: roundLevel)
+            hands[0] = groupedGroups.flatMap { $0 }
+        }
     }
 
     private func doPlay(seat: Int, cards: [Card]) {
@@ -1078,106 +1093,76 @@ final class GameViewModel: ObservableObject {
         doPass(seat: 0)
     }
 
-    /// 循环提示：每次点选下一组可出组合。
+    /// 智能提示：跟牌给最小可管组合、连续点按由小到大轮换；
+    /// 队友正赢建议不出、对手残局封堵、队友剩少牌送小牌、
+    /// 能一手走完优先（逻辑在 AI.hintAdvice）。
     func hint() {
         guard isPlayerTurn else { return }
         SoundManager.shared.click()
         let lastCombo: Combo?
+        var partnerWinning = false
         if let last = lastPlay, last.seat != 0 {
             lastCombo = last.combo
+            partnerWinning = last.seat == 2
         } else {
             lastCombo = nil
         }
-        let combos = AI.hint(hand: hands[0], last: lastCombo, level: roundLevel)
-        if combos.isEmpty {
+        let partnerRemaining = finished.contains(2) ? 0 : hands[2].count
+        let opponentRemaining = [1, 3]
+            .filter { !finished.contains($0) }
+            .map { hands[$0].count }
+        let advice = AI.hintAdvice(
+            hand: hands[0], last: lastCombo, level: roundLevel,
+            partnerWinning: partnerWinning,
+            partnerRemaining: partnerRemaining,
+            opponentMinRemaining: opponentRemaining.min() ?? 27)
+        if advice.combos.isEmpty {
             SoundManager.shared.error()
-            message = "没有能管住的牌，建议点「不出」"
+            message = advice.passAdvice ?? "没有能管住的牌，建议点「不出」"
             return
         }
-        let pick = combos[hintIdx % combos.count]
+        let pick = advice.combos[hintIdx % advice.combos.count]
         hintIdx += 1
         selectCards(pick)
         if let info = Rules.analyze(pick, level: roundLevel) {
-            message = "提示：\(info.name)（再点一次提示换一组合）"
+            var text = "提示：\(info.name)（再点一次提示换一组合）"
+            if let note = advice.note, hintIdx == 1 {
+                text = "\(note) 提示：\(info.name)"
+            }
+            message = text
         }
     }
 
-    /// 一键理：切换分组模式并重排手牌。分组顺序照网页版
-    /// computeGroups：天王炸/炸弹在前，其次三带二/顺子/连对/钢板/
-    /// 同花顺，再三张、对子，散牌最后；关掉则恢复强度排序。
+    /// 分组模式短按整组：整组已全选则取消，否则整组选中。
+    func toggleSelectGroup(_ cards: [Card]) {
+        if trustee { setTrustee(false) }
+        let ids = Set(cards.map { $0.id })
+        SoundManager.shared.click()
+        if ids.isSubset(of: selected) {
+            selected.subtract(ids)
+        } else {
+            selected.formUnion(ids)
+        }
+        hintIdx = 0
+    }
+
+    /// 一键理：切换分组/普通排序。分组用 AI.groupHand 最优分组搜索
+    /// （炸弹/同花顺/钢板/连对/顺子/三带二成型保留，逢人配智能分配，
+    /// 组数与单张尽量少），结果缓存供显示层按列铺开；
+    /// 再点一次恢复按点数排序（照网页版切换行为）。
     func sortToggle() {
         SoundManager.shared.click()
         guard screen == .game, phase != .dealing else { return }
         grouped = !grouped
         if grouped {
-            hands[0] = computeGroups(hand: hands[0]).flatMap { $0 }
-            message = "已一键理牌：炸弹和成型牌型已分组排好"
+            groupedGroups = AI.groupHand(hand: hands[0], level: roundLevel)
+            hands[0] = groupedGroups.flatMap { $0 }
+            message = "已一键理牌：按牌型组合分组，短按整组选、长按选单张"
         } else {
+            groupedGroups = []
             hands[0] = Rules.sortedHand(hands[0], level: roundLevel)
             message = "已恢复按点数排序"
         }
-    }
-
-    private func computeGroups(hand: [Card]) -> [[Card]] {
-        var rest = hand
-        var groups: [[Card]] = []
-        func pull(_ cards: [Card]) {
-            let ids = Set(cards.map { $0.id })
-            rest = rest.filter { !ids.contains($0.id) }
-            groups.append(cards)
-        }
-        let jokers = rest.filter { $0.joker != 0 }
-        if jokers.count == 4 { pull(jokers) }
-        var byRank: [Int: [Card]] = [:]
-        for c in rest where c.joker == 0 {
-            byRank[c.rank, default: []].append(c)
-        }
-        // 炸弹组（含逢人配同点：红桃级牌 rank 与级牌同组，与网页版一致）
-        for r in byRank.keys.sorted(by: { Rules.rankStrength($0, level: roundLevel) > Rules.rankStrength($1, level: roundLevel) }) {
-            if let cs = byRank[r], cs.count >= 4, rest.contains(where: { $0.id == cs[0].id }) {
-                pull(cs)
-            }
-        }
-        // 5/6 张成型牌型，反复取 main 最小的一组
-        var guardCount = 0
-        while rest.count >= 5 && guardCount < 10 {
-            guardCount += 1
-            let combos = AI.genCombos(hand: rest, level: roundLevel).filter { cs in
-                guard cs.count >= 5, let info = Rules.analyze(cs, level: roundLevel) else { return false }
-                return info.type == .full || info.type == .straight || info.type == .pairSeq
-                    || info.type == .trioSeq || info.type == .sflush
-            }
-            if combos.isEmpty { break }
-            let best = combos.min(by: { a, b in
-                let ia = Rules.analyze(a, level: roundLevel)
-                let ib = Rules.analyze(b, level: roundLevel)
-                return (ia?.main ?? 0) < (ib?.main ?? 0)
-            })
-            guard let pick = best else { break }
-            pull(pick)
-        }
-        // 三张、对子
-        for size in [3, 2] {
-            var g2: [Int: [Card]] = [:]
-            for c in rest where c.joker == 0 {
-                g2[c.rank, default: []].append(c)
-            }
-            for r in g2.keys.sorted(by: { Rules.rankStrength($0, level: roundLevel) > Rules.rankStrength($1, level: roundLevel) }) {
-                if let cs = g2[r], cs.count >= size {
-                    pull(Array(cs.prefix(size)))
-                }
-            }
-            if size == 2 {
-                for j in [1, 2] {
-                    let js = rest.filter { $0.joker == j }
-                    if js.count >= 2 { pull(Array(js.prefix(2))) }
-                }
-            }
-        }
-        for c in Rules.sortedHand(rest, level: roundLevel) {
-            groups.append([c])
-        }
-        return groups
     }
 
     /// 花色一键选同花顺：重复点同一花色换下一组（照网页版

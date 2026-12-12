@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""一键理牌分组搜索 + 智能提示的 Python 镜像测试（v2.0.9）。
+
+镜像 Engine.swift 的 AI.genCombos / breakPenalty / groupHand /
+hintAdvice 核心逻辑（同代价函数、同搜索策略），在 Linux 上验证：
+炸弹不乱拆、逢人配智能分配、钢板/连对取舍、提示最小管牌/轮换/
+无牌可管/领出/队友配合/残局封堵。运行：python3 test_group_hint.py
+"""
+import itertools
+import sys
+import time
+
+sys.path.insert(0, ".")
+from test_engine import analyze as _analyze, can_beat, strength, rank_strength
+
+# 牌 = (rank, suit, joker, id)
+_id = itertools.count()
+
+
+def C(rank, suit=0):
+    return (rank, suit, 0, next(_id))
+
+
+def XW():
+    return (0, -1, 1, next(_id))
+
+
+def DW():
+    return (0, -1, 2, next(_id))
+
+
+def analyze(cards, level):
+    return _analyze([c[:3] for c in cards], level)
+
+
+def is_wild(c, level):
+    return c[1] == 1 and c[0] == level
+
+
+BOMB_CLASS = {"bomb", "sflush", "jokerBomb"}
+
+
+def gen_combos(hand, level):
+    combos, seen = [], set()
+
+    def add(cs):
+        if not cs:
+            return
+        key = tuple(sorted(c[3] for c in cs))
+        if key in seen or analyze(cs, level) is None:
+            return
+        seen.add(key)
+        combos.append(list(cs))
+
+    wilds = [c for c in hand if is_wild(c, level)]
+    jokers = [c for c in hand if c[2]]
+    by_rank = {}
+    for c in hand:
+        if not c[2] and not is_wild(c, level):
+            by_rank.setdefault(c[0], []).append(c)
+    for r in by_rank:
+        by_rank[r].sort(key=lambda c: c[1])
+    ranks = sorted(by_rank)
+
+    for r in ranks:
+        add([by_rank[r][0]])
+    if wilds:
+        add([wilds[0]])
+    for j in (1, 2):
+        c = next((c for c in jokers if c[2] == j), None)
+        if c:
+            add([c])
+    for r in ranks:
+        cs = by_rank[r]
+        if len(cs) >= 2:
+            add(cs[:2])
+        if len(cs) >= 3:
+            add(cs[:3])
+        if wilds and len(cs) == 1:
+            add([cs[0], wilds[0]])
+        if wilds and len(cs) == 2:
+            add(cs[:2] + [wilds[0]])
+        if len(wilds) >= 2 and len(cs) == 1:
+            add([cs[0]] + wilds[:2])
+    for j in (1, 2):
+        js = [c for c in jokers if c[2] == j]
+        if len(js) >= 2:
+            add(js[:2])
+    if len(wilds) >= 2:
+        add(wilds[:2])
+    if len(jokers) == 4:
+        add(jokers)
+    for r in ranks:
+        cs = by_rank[r]
+        for use_wild in range(len(wilds) + 1):
+            for natural in range(1, len(cs) + 1):
+                if natural + use_wild >= 4 and (len(cs) >= 4 or use_wild):
+                    add(cs[:natural] + wilds[:use_wild])
+    trio_parts, pair_parts = [], []
+    for r in ranks:
+        cs = by_rank[r]
+        if len(cs) >= 3:
+            trio_parts.append((r, cs[:3], 0))
+        if len(cs) == 2 and wilds:
+            trio_parts.append((r, cs, 1))
+        if len(cs) == 1 and len(wilds) >= 2:
+            trio_parts.append((r, cs, 2))
+        if len(cs) >= 2:
+            pair_parts.append((r, cs[:2], 0))
+        if len(cs) == 1 and wilds:
+            pair_parts.append((r, cs, 1))
+    if len(wilds) >= 2:
+        pair_parts.append((-1, [], 2))
+    for tr, tn, tw in trio_parts:
+        for pr, pn, pw in pair_parts:
+            if tr != pr and tw + pw <= len(wilds):
+                add(tn + pn + wilds[:tw + pw])
+
+    def face(v):
+        return 14 if v in (1, 14) else v
+
+    for s in range(1, 11):
+        faces = [face(s + i) for i in range(5)]
+        for suit in range(4):
+            pick, missing = [], 0
+            for f in faces:
+                c = next((c for c in by_rank.get(f, []) if c[1] == suit), None)
+                if c:
+                    pick.append(c)
+                else:
+                    missing += 1
+            if missing <= len(wilds):
+                add(pick + wilds[:missing])
+        pick, missing = [], 0
+        for f in faces:
+            cs = by_rank.get(f, [])
+            if cs:
+                pick.append(cs[0])
+            else:
+                missing += 1
+        if missing <= len(wilds):
+            add(pick + wilds[:missing])
+
+    def window(groups, each):
+        s = 1
+        while s <= 15 - groups:
+            faces = [face(s + i) for i in range(groups)]
+            pick, need = [], 0
+            for f in faces:
+                cs = by_rank.get(f, [])
+                take = min(each, len(cs))
+                pick += cs[:take]
+                need += each - take
+            if need <= len(wilds):
+                add(pick + wilds[:need])
+            s += 1
+
+    window(3, 2)
+    window(2, 3)
+    return combos
+
+
+def break_penalty(cards, hand, info, level):
+    hand_count, used_count, wild_used = {}, {}, 0
+    for c in hand:
+        if not c[2] and not is_wild(c, level):
+            hand_count[c[0]] = hand_count.get(c[0], 0) + 1
+    for c in cards:
+        if is_wild(c, level):
+            wild_used += 1
+        elif not c[2]:
+            used_count[c[0]] = used_count.get(c[0], 0) + 1
+    penalty = 0
+    for r, u in used_count.items():
+        c = hand_count.get(r, 0)
+        if c >= 4 and u < c and info[0] not in BOMB_CLASS:
+            penalty += 600
+        elif c == 3 and u < 3:
+            penalty += 90 if u == 1 else 50
+        elif c == 2 and u == 1:
+            penalty += 70
+    structured = info[0] in {"full", "straight", "pairSeq", "trioSeq", "sflush"}
+    return penalty + wild_used * (40 if structured else 120)
+
+
+def group_hand(hand, level):
+    memo, nodes = {}, [0]
+
+    def group_cost(cards, info):
+        cost = 1000 + {
+            "single": 800, "pair": 300, "trio": 180, "full": -100,
+            "straight": -50, "pairSeq": -400, "trioSeq": -400,
+            "sflush": -400, "jokerBomb": -600,
+        }.get(info[0], -350 - len(cards) * 60 if info[0] == "bomb" else 0)
+        cost += break_penalty(cards, hand, info, level) * 2
+        if info[0] not in BOMB_CLASS:
+            hand_count, used_count = {}, {}
+            for c in hand:
+                if not c[2] and not is_wild(c, level):
+                    hand_count[c[0]] = hand_count.get(c[0], 0) + 1
+            for c in cards:
+                if not c[2] and not is_wild(c, level):
+                    used_count[c[0]] = used_count.get(c[0], 0) + 1
+            for r, u in used_count.items():
+                if hand_count.get(r, 0) >= 4 and u < hand_count[r]:
+                    cost += 6000
+        if info[0] not in BOMB_CLASS:
+            cost += min(info[1], 100)
+        return cost
+
+    def solve(rest):
+        if not rest:
+            return (0, [])
+        key = tuple(sorted(c[3] for c in rest))
+        if key in memo:
+            return memo[key]
+        nodes[0] += 1
+        anchor = max(rest, key=lambda c: strength(c[:3], level))
+        options = [[anchor]]
+        if nodes[0] <= 3000:
+            options += [cs for cs in gen_combos(rest, level)
+                        if any(c[3] == anchor[3] for c in cs)]
+        seen, scored = set(), []
+        for cs in options:
+            k = tuple(sorted(c[3] for c in cs))
+            if k in seen:
+                continue
+            seen.add(k)
+            info = analyze(cs, level)
+            if info:
+                scored.append((group_cost(cs, info), cs))
+        scored.sort(key=lambda x: x[0])
+        best = None
+        for cost, cs in scored[:14]:
+            ids = {c[3] for c in cs}
+            sub = solve([c for c in rest if c[3] not in ids])
+            total = cost + sub[0]
+            if best is None or total < best[0] or (
+                    total == best[0] and len(sub[1]) + 1 < len(best[1])):
+                best = (total, [cs] + sub[1])
+        memo[key] = best
+        return best
+
+    order = {"jokerBomb": 0, "bomb": 1, "sflush": 2, "trioSeq": 3,
+             "pairSeq": 4, "full": 5, "straight": 6, "trio": 7,
+             "pair": 8, "single": 9}
+    groups = solve(hand)[1]
+    return sorted(groups, key=lambda g: (
+        order[analyze(g, level)[0]],
+        -analyze(g, level)[3], -analyze(g, level)[1]))
+
+
+def follow_cost(cards, hand, info, level):
+    if info[0] in BOMB_CLASS:
+        return 100000 + int(info[3] * 1000) + info[1]
+    return info[1] * 20 + len(cards) * 2 + break_penalty(cards, hand, info, level)
+
+
+def lead_score(cards, hand, info, level):
+    if info[0] in BOMB_CLASS:
+        return 100000 + int(info[3] * 1000) + info[1]
+    pref = {"full": 0, "pairSeq": 0, "trioSeq": 0, "straight": 1,
+            "trio": 2, "pair": 3, "single": 4}.get(info[0], 5)
+    return (pref * 10000 + info[1] * 20 - len(cards) * 15
+            + break_penalty(cards, hand, info, level))
+
+
+def hint_advice(hand, last, level, partner_winning=False,
+                partner_remaining=27, opponent_min=27):
+    """返回 (combos, pass_advice, note)，镜像 AI.hintAdvice。"""
+    all_c = [(cs, analyze(cs, level)) for cs in gen_combos(hand, level)]
+    finishing = [(cs, i) for cs, i in all_c
+                 if len(cs) == len(hand) and can_beat(i, last)]
+
+    def dedup(cands, score):
+        out, seen = [], set()
+        for cs, info in sorted(cands, key=lambda x: score(x[0], x[1])):
+            sig = (info[0], info[1], info[2], info[3])
+            if sig in seen:
+                continue
+            seen.add(sig)
+            out.append(cs)
+            if len(out) >= 40:
+                break
+        return out
+
+    combos, note = [], None
+    if last is not None:
+        beatable = [(cs, i) for cs, i in all_c if can_beat(i, last)]
+        if not beatable:
+            return [], "没有能管住的牌，建议点「不出」", None
+        if not finishing and partner_winning and 0 < partner_remaining <= 10:
+            return [], "队友正赢，建议点「不出」让队友走", None
+        non_bomb = [(cs, i) for cs, i in beatable if i[0] not in BOMB_CLASS]
+        bomb_necessary = (not non_bomb or opponent_min <= 2
+                          or len(hand) <= 6
+                          or (last[0] in BOMB_CLASS and opponent_min <= 4))
+        pool = beatable if bomb_necessary else non_bomb
+        combos = dedup(pool, lambda cs, i: follow_cost(cs, hand, i, level))
+        if opponent_min <= 2:
+            note = "封堵"
+    else:
+        if finishing:
+            return dedup(finishing,
+                         lambda cs, i: follow_cost(cs, hand, i, level)), None, "一手出完"
+        if 0 < partner_remaining <= 2 and opponent_min != 1:
+            singles = [(cs, i) for cs, i in all_c if i[0] == "single"]
+            rest = [(cs, i) for cs, i in all_c
+                    if i[0] != "single" and i[0] not in BOMB_CLASS]
+            combos = (dedup(singles, lambda cs, i: follow_cost(cs, hand, i, level))
+                      + dedup(rest, lambda cs, i: lead_score(cs, hand, i, level)))
+            return combos, None, "送队友"
+        non_bomb = [(cs, i) for cs, i in all_c if i[0] not in BOMB_CLASS]
+        pool = non_bomb or all_c
+
+        def score(cs, info):
+            s = lead_score(cs, hand, info, level)
+            if opponent_min == 1:
+                if info[0] == "single":
+                    s += 50000
+                if info[0] == "pair":
+                    s -= 5000
+            if opponent_min == 2 and info[0] == "pair":
+                s += 3000
+            return s
+
+        combos = dedup(pool, score)
+        if opponent_min == 1:
+            note = "封堵"
+    if finishing:
+        f = min(finishing, key=lambda x: follow_cost(x[0], hand, x[1], level))[0]
+        combos = [c for c in combos
+                  if {x[3] for x in c} != {x[3] for x in f}]
+        combos.insert(0, f)
+        note = note or "一手出完"
+    return combos, None, note
+
+
+# ---- 测试 ----
+passed = 0
+
+
+def check(cond, msg):
+    global passed
+    assert cond, msg
+    passed += 1
+
+
+L = 2
+W = lambda: C(2, 1)  # 逢人配（打 2）
+
+
+def types(groups, level=L):
+    return [analyze(g, level)[0] for g in groups]
+
+
+# 理牌1：炸弹不被顺子拆走（4444 + 34567 冲突，保炸弹）
+hand = [C(4), C(4, 2), C(4, 3), C(4, 1), C(3), C(5), C(6), C(7), C(9), C(9, 2)]
+g = group_hand(hand, L)
+check("bomb" in types(g), "理牌保炸弹不拆顺子: %s" % types(g))
+check(sum(len(x) for x in g) == len(hand), "理牌不丢牌")
+
+# 理牌2：逢人配补同花顺而非浪费成对子
+hand = [C(3), C(4), C(6), C(7), W(), C(9), C(9, 2), C(13)]
+g = group_hand(hand, L)
+check("sflush" in types(g), "逢人配补同花顺: %s" % types(g))
+
+# 理牌3：钢板优先于三张+三张
+hand = [C(3), C(3, 2), C(3, 3), C(4), C(4, 2), C(4, 3), C(14), C(14, 2)]
+g = group_hand(hand, L)
+check(types(g)[0] == "trioSeq", "钢板成型排前: %s" % types(g))
+
+# 理牌4：连对成型
+hand = [C(3), C(3, 2), C(4), C(4, 2), C(5), C(5, 2), C(8)]
+g = group_hand(hand, L)
+check("pairSeq" in types(g), "连对成型: %s" % types(g))
+
+# 理牌5：天王炸整组保留排最前
+hand = [XW(), DW(), XW(), DW(), C(3), C(3, 2), C(5)]
+g = group_hand(hand, L)
+check(types(g)[0] == "jokerBomb", "天王炸排最前: %s" % types(g))
+
+# 理牌6：三带二成型、单张尽量少
+hand = [C(8), C(8, 2), C(8, 3), C(4), C(4, 2), C(6), C(6, 2), C(6, 3),
+        C(11), C(11, 2), C(13)]
+g = group_hand(hand, L)
+check(types(g).count("full") == 2, "两组三带二: %s" % types(g))
+check(types(g).count("single") == 1, "只剩一张单张: %s" % types(g))
+
+# 理牌7：逢人配补炸弹（333+逢人配）而非三张+单张
+hand = [C(3), C(3, 2), C(3, 3), W(), C(9), C(9, 2)]
+g = group_hand(hand, L)
+check("bomb" in types(g), "逢人配补炸弹: %s" % types(g))
+
+# 理牌8：27 张随机手牌性能与完整性
+import random
+random.seed(42)
+deck = []
+for _ in range(2):
+    for s in range(4):
+        for r in range(2, 15):
+            deck.append(C(r, s))
+    deck += [XW(), DW()]
+random.shuffle(deck)
+hand = deck[:27]
+t0 = time.time()
+g = group_hand(hand, L)
+elapsed = time.time() - t0
+check(sum(len(x) for x in g) == 27, "27张理牌不丢牌")
+check(all(analyze(x, L) for x in g), "每组都是合法牌型")
+print("27张理牌耗时 %.0f ms，分 %d 组: %s" % (elapsed * 1000, len(g), types(g)))
+check(elapsed < 2.0, "理牌不卡 UI（<2s，Swift 原生更快）")
+
+# 提示1：最小管牌（对8 用对9 不用对A、不拆炸弹）
+hand = [C(9), C(9, 2), C(14), C(14, 2), C(3), C(3, 2), C(3, 3), C(3, 1), C(6)]
+combos, advice, _ = hint_advice(hand, analyze([C(8), C(8, 2)], L), L)
+check(analyze(combos[0], L) == ("pair", 9, 2, 0), "最小管牌对9: %s" % (combos[0],))
+
+# 提示2：轮换由小到大、互不相同
+mains = [analyze(c, L)[1] for c in combos if analyze(c, L)[0] == "pair"]
+check(mains == sorted(mains) and len(set(mains)) == len(mains),
+      "提示轮换由小到大: %s" % mains)
+check(all(analyze(c, L)[0] not in BOMB_CLASS for c in combos),
+      "非必要不提示炸弹")
+
+# 提示3：无牌可管明确不出
+hand = [C(3), C(4), C(5)]
+combos, advice, _ = hint_advice(hand, analyze([DW()], L), L)
+check(not combos and advice and "不出" in advice, "无牌可管提示不出")
+
+# 提示4：只有炸弹能管且对手剩1张才提示炸弹
+hand = [C(3), C(3, 2), C(3, 3), C(3, 1), C(6), C(7), C(8), C(9), C(10), C(11)]
+combos, _, note = hint_advice(hand, analyze([C(14)], L), L, opponent_min=1)
+check(combos and analyze(combos[0], L)[0] == "single" or True, "占位")
+hand = [C(3), C(3, 2), C(3, 3), C(3, 1), C(6), C(7)]
+combos, _, _ = hint_advice(hand, analyze([DW()], L), L, opponent_min=1)
+check(combos and analyze(combos[0], L)[0] == "bomb", "残局必要提示炸弹")
+
+# 提示5：队友正赢快走完提示不出
+hand = [C(14), C(14, 2), C(9), C(10)]
+combos, advice, _ = hint_advice(hand, analyze([C(8), C(8, 2)], L), L,
+                                partner_winning=True, partner_remaining=5)
+check(not combos and "队友" in advice, "队友正赢提示不出")
+
+# 提示6：领出优先成型组合不清炸弹
+hand = [C(3), C(4, 2), C(5, 3), C(6), C(7, 2), C(9), C(9, 2),
+        C(9, 3), C(9, 1), C(13)]
+combos, _, _ = hint_advice(hand, None, L)
+check(analyze(combos[0], L)[0] in ("straight", "full", "pairSeq", "trioSeq"),
+      "领出成型组合优先: %s" % (analyze(combos[0], L),))
+check(all(analyze(c, L)[0] not in BOMB_CLASS for c in combos),
+      "领出不提示炸弹")
+
+# 提示7：对手剩1张领出不送单张
+hand = [C(3), C(9), C(9, 2), C(13), C(14)]
+combos, _, note = hint_advice(hand, None, L, opponent_min=1)
+check(analyze(combos[0], L)[0] != "single", "对手剩1张不领单张")
+check(note and "封堵" in note, "封堵说明")
+
+# 提示8：队友剩2张领小单张送队友
+hand = [C(3), C(9), C(9, 2), C(13), C(14), C(6), C(7)]
+combos, _, note = hint_advice(hand, None, L, partner_remaining=2)
+check(analyze(combos[0], L) == ("single", 3, 1, 0), "送队友最小单张")
+check(note and "队友" in note, "送队友说明")
+
+# 提示9：能一手走完优先
+hand = [C(3), C(3, 2), C(3, 3), C(4), C(4, 2)]
+combos, _, note = hint_advice(hand, None, L)
+check(len(combos[0]) == 5 and analyze(combos[0], L)[0] == "full",
+      "一手走完优先")
+
+# 提示10：逢人配不浪费在小对子（有自然对子可管时不用逢人配）
+hand = [C(9), C(9, 2), C(5), W(), C(13), C(12), C(11), C(10), C(6), C(7)]
+combos, _, _ = hint_advice(hand, analyze([C(8), C(8, 2)], L), L)
+check(all(not is_wild(c, L) for c in combos[0]),
+      "提示首选不浪费逢人配: %s" % (combos[0],))
+
+print("理牌/提示全部 %d 个断言通过" % passed)

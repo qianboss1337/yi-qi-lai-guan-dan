@@ -698,4 +698,252 @@ enum AI {
         }
         return out
     }
+    // MARK: 一键理牌（最优分组搜索）
+
+    /// 一键理：把整手牌分成牌型组合，目标组数少、单张少、好牌成型，
+    /// 不乱拆炸弹，逢人配分配到最能成型的组合。
+    /// 搜索：以最强的一张为锚，枚举包含它的候选组合递归 + 记忆化，
+    /// 代价函数惩罚拆炸弹/拆三张/拆对子与浪费逢人配，奖励成型牌型。
+    /// 节点数封顶防卡 UI（27 张实测毫秒级，封顶时退化为单张收尾）。
+    static func groupHand(hand: [Card], level: Int) -> [[Card]] {
+        if hand.isEmpty { return [] }
+        var memo: [String: (cost: Int, groups: [[Card]])] = [:]
+        var nodes = 0
+
+        func groupCost(cards: [Card], info: Combo) -> Int {
+            var cost = 1000
+            switch info.type {
+            case .single: cost += 800
+            case .pair: cost += 300
+            case .trio: cost += 180
+            case .full: cost -= 100
+            case .straight: cost -= 50
+            case .pairSeq, .trioSeq: cost -= 400
+            case .sflush: cost -= 400
+            case .bomb: cost -= 350 + cards.count * 60
+            case .jokerBomb: cost -= 600
+            }
+            cost += breakPenalty(cards: cards, hand: hand, info: info,
+                                 level: level) * 2
+            // 拆炸弹重罚：宁可多几组散牌也不把炸弹拆进小牌型
+            // （代价函数否则会为了少组数把炸弹拆成三带二+顺子）
+            if !info.isBombClass {
+                var handCount: [Int: Int] = [:]
+                for c in hand where c.joker == 0 && !c.isWild(level: level) {
+                    handCount[c.rank, default: 0] += 1
+                }
+                var usedCount: [Int: Int] = [:]
+                for c in cards where c.joker == 0 && !c.isWild(level: level) {
+                    usedCount[c.rank, default: 0] += 1
+                }
+                for (r, u) in usedCount where (handCount[r] ?? 0) >= 4
+                    && u < (handCount[r] ?? 0) {
+                    cost += 6000
+                }
+            }
+            if !info.isBombClass { cost += min(info.main, 100) }
+            return cost
+        }
+
+        func solve(_ rest: [Card]) -> (cost: Int, groups: [[Card]]) {
+            if rest.isEmpty { return (0, []) }
+            let key = rest.map { $0.id }.sorted()
+                .map { String($0) }.joined(separator: ",")
+            if let hit = memo[key] { return hit }
+            nodes += 1
+            // 锚点：最强的一张（王/炸弹点数优先定型，剪枝效果最好）
+            let anchor = rest.max {
+                Rules.strength($0, level: level) < Rules.strength($1, level: level)
+            }!
+            var options: [[Card]] = [[anchor]]
+            if nodes <= 3000 {
+                for cs in genCombos(hand: rest, level: level)
+                where cs.contains(where: { $0.id == anchor.id }) {
+                    options.append(cs)
+                }
+            }
+            // 去重并按本组代价升序，只试最有希望的 14 个候选
+            var seen = Set<String>()
+            var scored: [(cost: Int, cards: [Card])] = []
+            for cs in options {
+                let k = cs.map { $0.id }.sorted()
+                    .map { String($0) }.joined(separator: ",")
+                if seen.contains(k) { continue }
+                seen.insert(k)
+                guard let info = Rules.analyze(cs, level: level) else { continue }
+                scored.append((groupCost(cards: cs, info: info), cs))
+            }
+            scored.sort { $0.cost < $1.cost }
+            var best: (cost: Int, groups: [[Card]])? = nil
+            for option in scored.prefix(14) {
+                let ids = Set(option.cards.map { $0.id })
+                let sub = solve(rest.filter { !ids.contains($0.id) })
+                let total = option.cost + sub.cost
+                if best == nil || total < best!.cost
+                    || (total == best!.cost
+                        && sub.groups.count + 1 < best!.groups.count) {
+                    best = (total, [option.cards] + sub.groups)
+                }
+            }
+            let result = best ?? (1800 * rest.count, rest.map { [$0] })
+            memo[key] = result
+            return result
+        }
+
+        let groups = solve(hand).groups
+        // 展示顺序：天王炸/炸弹（大到小）→ 同花顺 → 钢板/连对 →
+        // 三带二 → 顺子 → 三张 → 对子 → 单张；同类 main 大到小。
+        func order(_ info: Combo?) -> Int {
+            guard let info = info else { return 99 }
+            switch info.type {
+            case .jokerBomb: return 0
+            case .bomb: return 1
+            case .sflush: return 2
+            case .trioSeq: return 3
+            case .pairSeq: return 4
+            case .full: return 5
+            case .straight: return 6
+            case .trio: return 7
+            case .pair: return 8
+            case .single: return 9
+            }
+        }
+        return groups
+            .map { Rules.sortedHand($0, level: level) }
+            .sorted { a, b in
+                let ia = Rules.analyze(a, level: level)
+                let ib = Rules.analyze(b, level: level)
+                if order(ia) != order(ib) { return order(ia) < order(ib) }
+                let pa = ia?.bombPower ?? 0
+                let pb = ib?.bombPower ?? 0
+                if pa != pb { return pa > pb }
+                return (ia?.main ?? 0) > (ib?.main ?? 0)
+            }
+    }
+
+    // MARK: 智能提示（带局势上下文）
+
+    struct HintAdvice {
+        var combos: [[Card]] = []
+        /// 无组合可提示时的建议文案（如队友正赢建议不出）。
+        var passAdvice: String? = nil
+        /// 首选组合的局势说明（如封堵对手），可空。
+        var note: String? = nil
+    }
+
+    /// 提示逻辑：跟牌给能管上的最小组合、连续点按由小到大轮换；
+    /// 不轻易拆炸弹/同花顺，只有无牌可管/残局必要才提示炸弹；
+    /// 队友正赢且快走完提示不出；对手剩 1 张领出不送单张封堵；
+    /// 队友剩 ≤2 张领出小单张送队友；能一手走完永远优先。
+    static func hintAdvice(hand: [Card], last: Combo?, level: Int,
+                           partnerWinning: Bool, partnerRemaining: Int,
+                           opponentMinRemaining: Int) -> HintAdvice {
+        var advice = HintAdvice()
+        let all = candidates(hand: hand, level: level)
+        if all.isEmpty { return advice }
+
+        // 能一手走完：永远排第一
+        let finishing = all.filter {
+            $0.cards.count == hand.count
+                && (last == nil || Rules.canBeat($0.info, last))
+        }
+
+        func dedupSorted(_ cands: [Candidate],
+                         score: (Candidate) -> Int) -> [[Card]] {
+            var out: [[Card]] = []
+            var seen = Set<String>()
+            for c in cands.sorted(by: { score($0) < score($1) }) {
+                let sig = "\(c.info.type.rawValue)|\(c.info.main)|\(c.info.length)|\(c.info.bombPower)"
+                if seen.contains(sig) { continue }
+                seen.insert(sig)
+                out.append(c.cards)
+                if out.count >= 40 { break }
+            }
+            return out
+        }
+
+        if let last = last {
+            // 跟牌
+            let beatable = all.filter { Rules.canBeat($0.info, last) }
+            if beatable.isEmpty {
+                advice.passAdvice = "没有能管住的牌，建议点「不出」"
+                return advice
+            }
+            if finishing.isEmpty && partnerWinning && partnerRemaining <= 10
+                && partnerRemaining > 0 {
+                advice.passAdvice = "队友正赢，建议点「不出」让队友走"
+                return advice
+            }
+            let nonBomb = beatable.filter { !$0.info.isBombClass }
+            let bombNecessary = nonBomb.isEmpty
+                || opponentMinRemaining <= 2
+                || hand.count <= 6
+                || (last.isBombClass && opponentMinRemaining <= 4)
+            let pool = bombNecessary ? beatable : nonBomb
+            advice.combos = dedupSorted(pool) {
+                followCost(cards: $0.cards, hand: hand, info: $0.info,
+                           level: level)
+            }
+            if opponentMinRemaining <= 2 && !advice.combos.isEmpty {
+                advice.note = "对手只剩 \(opponentMinRemaining) 张，封堵！"
+            }
+        } else {
+            // 领出
+            if !finishing.isEmpty {
+                advice.combos = dedupSorted(finishing) {
+                    followCost(cards: $0.cards, hand: hand, info: $0.info,
+                               level: level)
+                }
+                advice.note = "可以一手出完！"
+                return advice
+            }
+            if partnerRemaining > 0 && partnerRemaining <= 2
+                && opponentMinRemaining != 1 {
+                // 送队友：最小单张排最前，其余按领出评分轮换
+                let singles = all.filter { $0.info.type == .single }
+                let rest = all.filter {
+                    $0.info.type != .single && !$0.info.isBombClass
+                }
+                advice.combos = dedupSorted(singles) {
+                    followCost(cards: $0.cards, hand: hand, info: $0.info,
+                               level: level)
+                } + dedupSorted(rest) {
+                    leadScore(cards: $0.cards, hand: hand, info: $0.info,
+                              level: level)
+                }
+                advice.note = "队友只剩 \(partnerRemaining) 张，出小牌送队友"
+                return advice
+            }
+            let nonBomb = all.filter { !$0.info.isBombClass }
+            let pool = nonBomb.isEmpty ? all : nonBomb
+            advice.combos = dedupSorted(pool) { c in
+                var score = leadScore(cards: c.cards, hand: hand,
+                                      info: c.info, level: level)
+                // 对手剩 1 张：绝不领单张送他走，对子/成型组合优先
+                if opponentMinRemaining == 1 {
+                    if c.info.type == .single { score += 50000 }
+                    if c.info.type == .pair { score -= 5000 }
+                }
+                if opponentMinRemaining == 2 && c.info.type == .pair {
+                    score += 3000   // 对手剩 2 张少领对子
+                }
+                return score
+            }
+            if opponentMinRemaining == 1 {
+                advice.note = "对手只剩 1 张，不出单张封堵他"
+            }
+        }
+        // 一手走完的组合插到最前（跟牌时）
+        if let f = finishing.min(by: {
+            followCost(cards: $0.cards, hand: hand, info: $0.info, level: level)
+                < followCost(cards: $1.cards, hand: hand, info: $1.info, level: level)
+        }) {
+            let fIds = Set(f.cards.map { $0.id })
+            advice.combos.removeAll { Set($0.map { $0.id }) == fIds }
+            advice.combos.insert(f.cards, at: 0)
+            if advice.note == nil { advice.note = "可以一手出完！" }
+        }
+        return advice
+    }
 }
+

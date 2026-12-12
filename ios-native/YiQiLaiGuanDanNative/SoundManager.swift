@@ -98,6 +98,21 @@ final class SoundManager: NSObject {
                  volume: 0.30, wave: .sine)
     }
 
+    private var lastAlarmAt: Date = .distantPast
+
+    /// 剩余 10 张警报提示音：连续 3 次嘀-嘀-嘀（间隔均匀），
+    /// 全局节流防多位玩家同时触发叠音，音量克制不盖人物语音，
+    /// 遵守音效开关。每位玩家每局只触发一次这组三连响（状态机保证）。
+    func alarmSound() {
+        guard sfxOn else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastAlarmAt) > 1.2 else { return }
+        lastAlarmAt = now
+        playTone(freqs: [(988, 0.10), (0, 0.07), (988, 0.10),
+                         (0, 0.07), (988, 0.13)],
+                 volume: 0.26, wave: .sine)
+    }
+
     func dealTick() {
         guard sfxOn else { return }
         playNoise(duration: 0.05, volume: 0.22, lowpass: 0.5)
