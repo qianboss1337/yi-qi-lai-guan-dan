@@ -648,9 +648,16 @@ struct TableView: View {
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     guard n > 0, !vm.trustee else { return }
+                    // v2.0.24：命中收紧到牌面实际范围。手牌区比
+                    // 牌高 60pt，以前只判横坐标，点牌上方空白也
+                    // 选中（Hayden 反馈）。纵向必须落在牌面上
+                    // （容差 3pt），横向容差由 12 收紧到 2。
+                    let cardTop = handH - 6 - cardW * 1.42
+                    guard value.location.y >= cardTop - 3,
+                          value.location.y <= handH - 3 else { return }
                     let x = value.location.x
-                    guard x >= startX - 12,
-                          x <= startX + CGFloat(n - 1) * step + cardW + 12 else {
+                    guard x >= startX - 2,
+                          x <= startX + CGFloat(n - 1) * step + cardW + 2 else {
                         return
                     }
                     let raw = step > 0 ? Int((x - startX) / step) : 0
@@ -768,6 +775,18 @@ struct TableView: View {
                         handDrag.groupedVisited = []
                     }
                     guard col >= 0 else { return }
+                    // v2.0.24：纵向必须落在该列实际牌面范围内
+                    // （列顶到列底，容差 3pt），点列上方空白不选
+                    let colTop = bottomY - cardH
+                        - CGFloat(max(groups[col].count - 1, 0)) * stepY
+                    guard value.location.y >= colTop - 3,
+                          value.location.y <= bottomY + 3 else {
+                        if handDrag.groupedStartCol == col
+                            && !handDrag.groupedMoved {
+                            handDrag.groupedStartCol = -1
+                        }
+                        return
+                    }
                     if col != handDrag.groupedStartCol {
                         handDrag.groupedMoved = true
                     }
@@ -816,7 +835,7 @@ struct TableView: View {
     private func columnIndex(at x: CGFloat, groupX: [CGFloat],
                              groupWidths: [CGFloat]) -> Int {
         for i in groupX.indices {
-            if x >= groupX[i] - 4 && x <= groupX[i] + groupWidths[i] + 4 {
+            if x >= groupX[i] - 1 && x <= groupX[i] + groupWidths[i] + 1 {
                 return i
             }
         }
