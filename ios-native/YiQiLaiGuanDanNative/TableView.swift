@@ -895,18 +895,26 @@ struct TableView: View {
                     let duration = handDrag.groupedStart
                         .map { Date().timeIntervalSince($0) } ?? 0
                     let group = groups[handDrag.groupedStartCol]
+                    // 按落点纵向位置定位点中的那张（底牌完整区
+                    // 归底牌，往上每步距一列露头）
+                    let y = value.location.y
+                    var row = 0
+                    if stepY > 0 && group.count > 1 {
+                        row = Int(floor((bottomY - cardH - y) / stepY)) + 1
+                        row = min(max(row, 0), group.count - 1)
+                    }
                     if duration >= 0.4 {
-                        // 长按：选单张（按落点纵向位置定位露头的那张：
-                        // 底牌完整区归底牌，往上每步距一列露头）
-                        let y = value.location.y
-                        var row = 0
-                        if stepY > 0 && group.count > 1 {
-                            row = Int(floor((bottomY - cardH - y) / stepY)) + 1
-                            row = min(max(row, 0), group.count - 1)
-                        }
+                        // 长按：选/取消单张
                         vm.toggleSelect(group[row])
+                    } else if group.count > 1
+                        && group.allSatisfy({
+                            vm.selected.contains($0.id) }) {
+                        // 整组已选中时单点某张（v2.0.25）：只留
+                        // 该张选中，组合内其他牌取消，其他组合
+                        // 选中状态保持
+                        vm.selectOnlyInGroup(group, card: group[row])
                     } else {
-                        // 短按：整组选/取消
+                        // 短按未选/半选组合：整组选中
                         vm.toggleSelectGroup(group)
                     }
                 })

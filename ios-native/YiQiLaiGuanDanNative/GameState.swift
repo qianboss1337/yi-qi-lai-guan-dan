@@ -1138,6 +1138,20 @@ final class GameViewModel: ObservableObject {
         hintIdx = 0
     }
 
+    /// 整组已选中时单点组合内某张（v2.0.25，Hayden 要求）：
+    /// 只保留该张选中，取消组合内其他牌，其他组合的选中
+    /// 状态保持不变。
+    func selectOnlyInGroup(_ group: [Card], card: Card) {
+        if trustee { setTrustee(false) }
+        let groupIds = Set(group.map { $0.id })
+        guard groupIds.contains(card.id) else { return }
+        selected.subtract(groupIds)
+        selected.insert(card.id)
+        SoundManager.shared.click()
+        SoundManager.shared.haptic()
+        hintIdx = 0
+    }
+
     func clearSelection() {
         selected = []
         hintIdx = 0
