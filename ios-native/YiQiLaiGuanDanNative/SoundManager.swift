@@ -2,7 +2,9 @@ import Foundation
 import AVFoundation
 import UIKit
 
-/// 声音管理：音效与 BGM 全部程序合成 WAV（不依赖外部文件），
+/// 声音管理：音效程序合成 WAV；BGM 为斗地主风格热闹版原创曲
+/// （v2.0.7，144 BPM 唢呐锣鼓，Bundle 内 BGM.b64 文本 base64 mp3，
+/// 后台解码后无缝循环，资源缺失时回退程序合成旋律）；
 /// 人物语音从 Bundle 的 VoiceData.json 读取 base64 mp3 排队串行播放。
 /// 所有资源缺失时静默降级，绝不崩溃。
 final class SoundManager: NSObject {
@@ -12,6 +14,7 @@ final class SoundManager: NSObject {
     private var sfxPlayers: [AVAudioPlayer] = []
     private var bgmPlayer: AVAudioPlayer?
     private var bgmWanted = false
+    private var bgmLoading = false
 
     // 语音队列：串行播放，不互相打断
     private var voiceQueue: [(seat: Int, key: String)] = []
@@ -22,6 +25,23 @@ final class SoundManager: NSObject {
     private override init() {
         super.init()
         configureSession()
+        // 切后台暂停 BGM、回前台按开关恢复，不在后台偷偷播放
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(appWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    @objc private func appDidEnterBackground() {
+        bgmPlayer?.pause()
+    }
+
+    @objc private func appWillEnterForeground() {
+        if bgmWanted, bgmPlayer?.isPlaying != true {
+            bgmPlayer?.play()
+        }
     }
 
     private var sfxOn: Bool { settings?.sfx ?? true }
@@ -221,24 +241,52 @@ final class SoundManager: NSObject {
         }
     }
 
-    // MARK: - BGM（程序合成轻量循环旋律）
+    // MARK: - BGM（斗地主风格热闹版，BGM.b64 后台解码无缝循环）
 
     func setBGM(_ on: Bool) {
         bgmWanted = on
         if on {
-            if bgmPlayer == nil {
-                let data = Self.makeBGMData()
-                bgmPlayer = try? AVAudioPlayer(data: data)
-                bgmPlayer?.numberOfLoops = -1
-                bgmPlayer?.volume = 0.35
-                bgmPlayer?.prepareToPlay()
-            }
-            if bgmPlayer?.isPlaying != true {
-                bgmPlayer?.play()
+            if let player = bgmPlayer {
+                if !player.isPlaying { player.play() }
+            } else if !bgmLoading {
+                // 解码 1.3MB mp3 放后台队列，不阻塞主线程、不增加掉帧
+                bgmLoading = true
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    let player = Self.makeBGMPlayer()
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.bgmLoading = false
+                        self.bgmPlayer = player
+                        // 解码期间用户可能已关音乐：按最新开关决定播不播
+                        if self.bgmWanted, player?.isPlaying != true {
+                            player?.play()
+                        }
+                    }
+                }
             }
         } else {
             bgmPlayer?.pause()
         }
+    }
+
+    /// 优先 Bundle 内热闹版 BGM（BGM.b64 → mp3），缺失/解码失败
+    /// 回退程序合成旋律。音量克制，不盖人物语音。
+    private static func makeBGMPlayer() -> AVAudioPlayer? {
+        var player: AVAudioPlayer?
+        if let url = Bundle.main.url(forResource: "BGM", withExtension: "b64"),
+           let text = try? String(contentsOf: url, encoding: .utf8) {
+            let cleaned = text.filter { !$0.isWhitespace }
+            if let mp3 = Data(base64Encoded: cleaned) {
+                player = try? AVAudioPlayer(data: mp3)
+            }
+        }
+        if player == nil {
+            player = try? AVAudioPlayer(data: makeBGMData())
+        }
+        player?.numberOfLoops = -1
+        player?.volume = 0.40
+        player?.prepareToPlay()
+        return player
     }
 
     /// 五声音阶轻快旋律 + 低音伴奏，约 16 秒循环，首尾淡入淡出防爆音。
