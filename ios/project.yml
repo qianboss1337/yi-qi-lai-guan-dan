@@ -9,6 +9,11 @@ targets:
     platform: iOS
     sources:
       - path: YiQiLaiGuanDan
+    preBuildScripts:
+      - name: Decode app icon
+        script: |
+          base64 -D -i "$SRCROOT/AppIcon-1024.png.b64" -o "$SRCROOT/YiQiLaiGuanDan/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
+          ls -l "$SRCROOT/YiQiLaiGuanDan/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
     postBuildScripts:
       - name: Ensure executable permission
         script: |
