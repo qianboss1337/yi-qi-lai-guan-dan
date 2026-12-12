@@ -21,6 +21,12 @@ struct TableView: View {
     @State private var groupedDragStartCol: Int = -1
     @State private var groupedDragMoved: Bool = false
 
+    // 手牌/操作区延后构建（v2.0.13）：发牌开始帧只建牌桌壳子+
+    // 发牌层，27 张带阴影手牌和整组按钮在发牌中段（0.7 秒后，
+    // 飞牌进行中）再建，避免与进桌同帧叠加堵主线程；发牌结束
+    // 前早已就绪，结束帧仍只是改透明度无缝切换。
+    @State private var extrasReady = false
+
     // 炸弹特效动画
     @State private var bombScale: CGFloat = 0.5
     @State private var bombOpacity: Double = 0
@@ -99,24 +105,26 @@ struct TableView: View {
                 // 带阴影牌面+整组按钮，是结束切换 hitch 的来源；
                 // 现在创建成本在进桌时付清，结束帧只是改透明度。
                 // opacity 0 的图层不参与 GPU 合成，不增加发牌负担。
-                bottomControls
-                    .position(x: margin + 160, y: handTop - 82)
-                    .opacity(vm.phase == .dealing ? 0 : 1)
-                    .allowsHitTesting(vm.phase != .dealing)
+                if extrasReady {
+                    bottomControls
+                        .position(x: margin + 160, y: handTop - 82)
+                        .opacity(vm.phase == .dealing ? 0 : 1)
+                        .allowsHitTesting(vm.phase != .dealing)
 
-                actionCluster(defaultPos: actionDefault,
-                              minX: margin + actionHalfW,
-                              maxX: w - margin - actionHalfW,
-                              minY: 96, maxY: handTop - 42)
-                    .position(actionPos)
-                    .opacity(vm.phase == .dealing ? 0 : 1)
-                    .allowsHitTesting(vm.phase != .dealing)
+                    actionCluster(defaultPos: actionDefault,
+                                  minX: margin + actionHalfW,
+                                  maxX: w - margin - actionHalfW,
+                                  minY: 96, maxY: handTop - 42)
+                        .position(actionPos)
+                        .opacity(vm.phase == .dealing ? 0 : 1)
+                        .allowsHitTesting(vm.phase != .dealing)
 
-                handArea(width: w, cardW: cardW, handH: handH)
-                    .frame(width: w, height: handH)
-                    .position(x: w / 2, y: handTop + handH / 2)
-                    .opacity(vm.phase == .dealing ? 0 : 1)
-                    .allowsHitTesting(vm.phase != .dealing)
+                    handArea(width: w, cardW: cardW, handH: handH)
+                        .frame(width: w, height: handH)
+                        .position(x: w / 2, y: handTop + handH / 2)
+                        .opacity(vm.phase == .dealing ? 0 : 1)
+                        .allowsHitTesting(vm.phase != .dealing)
+                }
 
                 if !vm.bombFx.isEmpty {
                     bombFxView.position(x: w / 2, y: h * 0.38)
@@ -167,6 +175,30 @@ struct TableView: View {
             withAnimation(.easeOut(duration: 0.35).delay(0.85)) {
                 bombScale = 1.0
                 bombOpacity = 0
+            }
+        }
+        .onAppear { scheduleExtras() }
+        .onChange(of: vm.phase) { _, newPhase in
+            if newPhase == .dealing {
+                extrasReady = false
+                scheduleExtras()
+            } else {
+                extrasReady = true
+            }
+        }
+    }
+
+    /// 发牌中段再建手牌/操作区（见 extrasReady 注释）。
+    private func scheduleExtras() {
+        if vm.phase != .dealing {
+            extrasReady = true
+            return
+        }
+        let dealID = vm.dealStartedAt
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            // 仍是同一局发牌才建；已结束/已重开则由 phase 变化处理
+            if vm.phase == .dealing && vm.dealStartedAt == dealID {
+                extrasReady = true
             }
         }
     }

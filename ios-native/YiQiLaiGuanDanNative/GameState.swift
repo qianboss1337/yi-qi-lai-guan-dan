@@ -184,6 +184,12 @@ final class GameViewModel: ObservableObject {
         settings = AppSettings()
         SoundManager.shared.settings = settings
         SoundManager.shared.setBGM(settings.bgm)
+        // 预热尽早启动（v2.0.13）：在启动动画播出前就开始后台
+        // 预渲染牌面图/预加载语音/预建音效播放器池，等用户点
+        // 进对局时早已就绪，不与发牌抢主线程和 CPU。
+        CardImageCache.prewarm()
+        SoundManager.shared.preloadVoiceData()
+        SoundManager.shared.prepareDealSounds()
     }
 
     deinit {
@@ -245,7 +251,7 @@ final class GameViewModel: ObservableObject {
         randomizeAINames()
         screen = .game
         SoundManager.shared.setBGM(settings.bgm)
-        startRound(first: true)
+        scheduleStartRound(first: true)
     }
 
     /// 重开本局：重新发牌，级别不变，名字不变；不进贡，红桃 3 先出。
@@ -253,7 +259,7 @@ final class GameViewModel: ObservableObject {
         trustee = false
         matchOver = false
         screen = .game
-        startRound(first: true)
+        scheduleStartRound(first: true)
     }
 
     /// 结算后：快速一局回首页；整场结束则重置级别、重抽名字从打 2
@@ -271,11 +277,11 @@ final class GameViewModel: ObservableObject {
             trustee = false
             randomizeAINames()
             screen = .game
-            startRound(first: true)
+            scheduleStartRound(first: true)
             return
         }
         screen = .game
-        startRound(first: false)
+        scheduleStartRound(first: false)
     }
 
     func goHome() {
@@ -309,6 +315,19 @@ final class GameViewModel: ObservableObject {
             newNames[seat] = choices[Int.random(in: 0..<choices.count)]
         }
         names = newNames
+    }
+
+    /// 开局分帧（v2.0.13）：先让牌桌壳子（背景/徽章/按钮）单独
+    /// 完成第一帧构建，下一轮 runloop 再洗牌发牌建飞牌层。
+    /// 以前点进对局的同一帧要同时拆首页、建整桌、建上百个
+    /// 发牌图层，主线程一帧堵出 26–52 FPS 低点。
+    private func scheduleStartRound(first: Bool) {
+        phase = .idle
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.screen == .game,
+                  self.phase == .idle else { return }
+            self.startRound(first: first)
+        }
     }
 
     private func startRound(first: Bool) {

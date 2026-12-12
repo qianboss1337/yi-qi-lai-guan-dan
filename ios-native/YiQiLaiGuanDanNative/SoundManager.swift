@@ -201,12 +201,13 @@ final class SoundManager: NSObject {
     func speak(seat: Int, key: String) {
         guard sfxOn else { return }
         voiceQueue.append((seat: seat, key: key))
-        if voicePlayer == nil {
+        if voicePlayer == nil && !voiceDecoding {
             playNextVoice()
         }
     }
 
     private var voiceLoading = false
+    private var voiceDecoding = false
 
     /// 启动时后台预加载语音数据（v2.0.11）：VoiceData.json 约
     /// 1.9MB，以前首句语音时在主线程同步读文件+解析 JSON，
@@ -222,7 +223,7 @@ final class SoundManager: NSObject {
                 self.voiceDataLoaded = true
                 self.voiceData = parsed
                 // 预加载期间排队的语音现在开始播
-                if self.voicePlayer == nil, !self.voiceQueue.isEmpty {
+                if self.voicePlayer == nil, !self.voiceDecoding, !self.voiceQueue.isEmpty {
                     self.playNextVoice()
                 }
             }
@@ -261,7 +262,7 @@ final class SoundManager: NSObject {
     }
 
     private func playNextVoice() {
-        guard !voiceQueue.isEmpty else { return }
+        guard !voiceQueue.isEmpty, !voiceDecoding else { return }
         if !voiceDataLoaded {
             if voiceLoading { return }  // 预加载完成回调会续播
             loadVoiceData()
@@ -270,20 +271,36 @@ final class SoundManager: NSObject {
         guard sfxOn,
               let groups = voiceData,
               item.seat >= 0, item.seat < groups.count,
-              let entry = groups[item.seat][item.key],
-              let mp3 = Data(base64Encoded: entry.base64),
-              let player = try? AVAudioPlayer(data: mp3) else {
-            // 缺失/解码失败：跳过这一条，继续下一条
+              let entry = groups[item.seat][item.key] else {
+            // 缺失：跳过这一条，继续下一条
             playNextVoice()
             return
         }
-        voicePlayer = player
-        player.delegate = self
-        player.volume = 1.0
-        player.prepareToPlay()
-        if !player.play() {
-            voicePlayer = nil
-            playNextVoice()
+        // base64 解码 + 建播放器放后台（v2.0.13）：以前在主线程
+        // 同步做，正压在 AI 出牌切换帧上。voicePlayer 先占位防
+        // 队列重入，解码完回主线程播放，台词顺序不变。
+        voiceDecoding = true
+        let base64 = entry.base64
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let player = Data(base64Encoded: base64).flatMap {
+                try? AVAudioPlayer(data: $0)
+            }
+            player?.prepareToPlay()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.voiceDecoding = false
+                guard let player = player else {
+                    self.playNextVoice()
+                    return
+                }
+                self.voicePlayer = player
+                player.delegate = self
+                player.volume = 1.0
+                if !player.play() {
+                    self.voicePlayer = nil
+                    self.playNextVoice()
+                }
+            }
         }
     }
 
@@ -385,7 +402,41 @@ final class SoundManager: NSObject {
 
     private enum Wave { case sine, squareSoft, knock, rumble }
 
+    // 音效播放器池（v2.0.13）：以前每次出牌/点击都在主线程现合成
+    // WAV + 新建 AVAudioPlayer + prepareToPlay，AI 出牌切换帧被
+    // 堵出 83/104 的帧率波动。现在合成数据按参数缓存、播放器
+    // 按音效种类预建轮换，出牌瞬间只做 play()。
+    private var sfxDataCache: [String: Data] = [:]
+    private var sfxPools: [String: [AVAudioPlayer]] = [:]
+    private var sfxPoolIndex: [String: Int] = [:]
+
+    private func playPooled(key: String, makeData: () -> Data) {
+        if sfxPools[key] == nil {
+            let data = sfxDataCache[key] ?? makeData()
+            sfxDataCache[key] = data
+            sfxPools[key] = (0..<3).compactMap { _ in
+                let player = try? AVAudioPlayer(data: data)
+                player?.prepareToPlay()
+                return player
+            }
+        }
+        guard let pool = sfxPools[key], !pool.isEmpty else { return }
+        let idx = (sfxPoolIndex[key] ?? 0) % pool.count
+        sfxPoolIndex[key] = idx + 1
+        let player = pool[idx]
+        player.currentTime = 0
+        player.play()
+    }
+
     private func playTone(freqs: [(Double, Double)], volume: Double, wave: Wave) {
+        let key = "tone-\(freqs.map { "\($0.0)/\($0.1)" }.joined(separator: ","))-\(volume)-\(wave)"
+        playPooled(key: key) {
+            Self.makeToneData(freqs: freqs, volume: volume, wave: wave)
+        }
+    }
+
+    private static func makeToneData(freqs: [(Double, Double)],
+                                     volume: Double, wave: Wave) -> Data {
         let sampleRate = 22050.0
         var samples: [Double] = []
         for (freq, dur) in freqs {
@@ -407,7 +458,6 @@ final class SoundManager: NSObject {
                 case .squareSoft:
                     v = sin(phase) + 0.3 * sin(3 * phase)
                 case .rumble:
-                    // 频率下扫的轰鸣
                     let sweep = freq * (1.0 - 0.45 * t / dur)
                     v = sin(2 * Double.pi * sweep * t)
                         + 0.5 * sin(2 * Double.pi * sweep * 0.5 * t)
@@ -415,37 +465,16 @@ final class SoundManager: NSObject {
                 samples.append(v * attack * decay)
             }
         }
-        play(data: Self.wavData(samples: samples,
-                                sampleRate: Int(sampleRate), volume: volume))
+        return wavData(samples: samples, sampleRate: Int(sampleRate),
+                       volume: volume)
     }
 
     private func playNoise(duration: Double, volume: Double, lowpass: Double) {
-        let sampleRate = 22050.0
-        let len = Int(duration * sampleRate)
-        var samples = [Double](repeating: 0, count: len)
-        var last = 0.0
-        var seed: UInt64 = 0x2545F4914F6CDD1D
-        for n in 0..<len {
-            // xorshift 伪随机，避免系统随机开销
-            seed ^= seed << 13
-            seed ^= seed >> 7
-            seed ^= seed << 17
-            let white = Double(Int64(bitPattern: seed % 20001) - 10000) / 10000.0
-            last += lowpass * (white - last)
-            let t = Double(n) / sampleRate
-            let env = min(1.0, t / 0.01) * exp(-3.0 * t / duration)
-            samples[n] = last * env * 2.2
+        let key = "noise-\(duration)-\(volume)-\(lowpass)"
+        playPooled(key: key) {
+            Self.makeNoiseData(duration: duration, volume: volume,
+                               lowpass: lowpass)
         }
-        play(data: Self.wavData(samples: samples,
-                                sampleRate: Int(sampleRate), volume: volume))
-    }
-
-    private func play(data: Data) {
-        guard let player = try? AVAudioPlayer(data: data) else { return }
-        player.delegate = self
-        sfxPlayers.append(player)
-        player.prepareToPlay()
-        player.play()
     }
 
     /// 16-bit PCM 单声道 WAV。

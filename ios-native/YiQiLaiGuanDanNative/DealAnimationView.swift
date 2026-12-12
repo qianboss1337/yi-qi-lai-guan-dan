@@ -97,28 +97,17 @@ final class DealCanvasView: UIView {
 
         buildDeck(deck: deck)
 
-        // 飞牌：56 手顺时针连发
-        for emission in 0..<DealTiming.emissions {
-            let seat = emission % 4
-            let flightIndex = emission / 4
-            if seat == 0 {
-                for pairOffset in 0..<2 {
-                    let index = flightIndex * 2 + pairOffset
-                    guard index < hand.count else { continue }
-                    buildOwnCard(card: hand[index], index: index,
-                                 emission: emission, pairOffset: pairOffset,
-                                 handCount: hand.count, deck: deck,
-                                 levelRank: levelRank, w: w, cardW: cardW,
-                                 handTop: handTop, handH: handH)
-                }
-            } else {
-                let pairCount = flightIndex < 13 ? 2 : 1
-                for pairOffset in 0..<pairCount {
-                    buildOtherCard(seat: seat, emission: emission,
-                                   pairOffset: pairOffset, deck: deck,
-                                   w: w, h: h, handTop: handTop)
-                }
-            }
+        // 飞牌层拆到下一轮 runloop 再建（v2.0.13）：进桌第一帧已经
+        // 要建整张牌桌，再同帧创建上百个飞牌 layer + 数百个关键帧
+        // 动画，主线程一帧堵出 26–52 FPS 的低点。动画 beginTime 是
+        // 绝对时间（t0+start，首发在 0.14 秒后），晚一帧挂载不
+        // 影响时序，牌堆先出现、飞牌随后连发，观感不变。
+        let buildKey = builtKey
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.builtKey == buildKey else { return }
+            self.buildFlyingCards(hand: hand, levelRank: levelRank,
+                                  deck: deck, w: w, h: h, cardW: cardW,
+                                  handTop: handTop, handH: handH)
         }
 
         // 「发牌中…」胶囊
@@ -166,6 +155,37 @@ final class DealCanvasView: UIView {
                          keyTimes: [0, 0.24 / dur, 1],
                          begin: DealTiming.firstMarkStart, duration: dur)
         }
+    }
+
+    /// 飞牌：56 手顺时针连发（与 build() 分帧构建，见上）。
+    private func buildFlyingCards(hand: [Card], levelRank: Int,
+                                  deck: CGPoint, w: CGFloat, h: CGFloat,
+                                  cardW: CGFloat, handTop: CGFloat,
+                                  handH: CGFloat) {
+        // 飞牌：56 手顺时针连发
+        for emission in 0..<DealTiming.emissions {
+            let seat = emission % 4
+            let flightIndex = emission / 4
+            if seat == 0 {
+                for pairOffset in 0..<2 {
+                    let index = flightIndex * 2 + pairOffset
+                    guard index < hand.count else { continue }
+                    buildOwnCard(card: hand[index], index: index,
+                                 emission: emission, pairOffset: pairOffset,
+                                 handCount: hand.count, deck: deck,
+                                 levelRank: levelRank, w: w, cardW: cardW,
+                                 handTop: handTop, handH: handH)
+                }
+            } else {
+                let pairCount = flightIndex < 13 ? 2 : 1
+                for pairOffset in 0..<pairCount {
+                    buildOtherCard(seat: seat, emission: emission,
+                                   pairOffset: pairOffset, deck: deck,
+                                   w: w, h: h, handTop: handTop)
+                }
+            }
+        }
+
     }
 
     /// 中央牌堆：金色呼吸光圈 + 三层牌背，连发中渐缩、理牌时淡出。
@@ -263,6 +283,11 @@ final class DealCanvasView: UIView {
 
         let cardLayer = imageLayer(
             CardImageCache.face(card: card, width: cardW, levelRank: levelRank))
+        // 牌面图统一按 58 宽预渲染（见 CardImageCache.face），
+        // 图层尺寸按实际手牌宽缩放，GPU 合成缩放不增加主线程负担，
+        // 落点尺寸与真实手牌一致。
+        cardLayer.bounds = CGRect(x: 0, y: 0, width: cardW,
+                                  height: cardW * 1.42)
         cardLayer.position = deck
         cardLayer.opacity = 0
         cardLayer.zPosition = 50 + CGFloat(index)
@@ -275,7 +300,7 @@ final class DealCanvasView: UIView {
         // 位置：飞行采样（easeOut 弧线）→ 停留抬高排 → 理牌滑入
         var points: [CGPoint] = []
         var times: [Double] = []
-        let flightSamples = 12
+        let flightSamples = 8
         for s in 0...flightSamples {
             let p = Double(s) / Double(flightSamples)
             points.append(bezier(deck, control, raisedPos, easeOutCubic(p)))
@@ -283,7 +308,7 @@ final class DealCanvasView: UIView {
         }
         points.append(raisedPos)
         times.append(settleFrac)
-        let settleSamples = 6
+        let settleSamples = 4
         for s in 1...settleSamples {
             let p = Double(s) / Double(settleSamples)
             let e = easeInOut(p)
@@ -333,7 +358,7 @@ final class DealCanvasView: UIView {
         let dur = DealTiming.flightDuration + 0.04
         var points: [CGPoint] = []
         var times: [Double] = []
-        let samples = 12
+        let samples = 8
         for s in 0...samples {
             let p = Double(s) / Double(samples)
             points.append(bezier(deck, control, target, easeOutCubic(p)))
@@ -483,32 +508,30 @@ enum CardImageCache {
         cache[key] = image
     }
 
-    /// 启动时后台预渲染全部牌面/牌背/提示图（v2.0.11）：
-    /// 以前第一局发牌瞬间在主线程现渲染几十张牌面+解码大小王图，
-    /// 是发牌开始 hitch（录屏 12 FPS 窗口）的主因。预热后发牌
-    /// 构建只查缓存。cardW 取横屏手牌宽 58（与 TableView 一致）。
+    /// 启动时后台预渲染牌面/牌背/提示图（v2.0.13 瘦身）：
+    /// v2.0.11 预热 5 个宽度 × 全部牌面约 530 张图，后台渲染
+    /// 还没跑完用户就点进对局，预热线程与发牌抢 CPU、缓存锁
+    /// 频繁争用，反而在发牌开始压出低点。现在牌面图统一只按
+    /// 58 宽渲染一份（图层按实际手牌宽 GPU 缩放），预热总量
+    /// 约 106 张，启动动画期间即可跑完。
     static func prewarm() {
         cacheLock.lock()
         if prewarmed { cacheLock.unlock(); return }
         prewarmed = true
         cacheLock.unlock()
         DispatchQueue.global(qos: .userInitiated).async {
-            // 全部普通牌面（无角标版 + 各级牌角标版），宽度覆盖
-            // TableView.cardW 的实际取值范围（横屏约 46–58）
-            for width: CGFloat in [46, 50, 54, 56, 58] {
-                for rank in 2...14 {
-                    for suit in 0...3 {
-                        let card = Card(id: rank * 10 + suit, rank: rank,
-                                        suit: suit, joker: 0)
-                        _ = face(card: card, width: width, levelRank: -1)
-                        _ = face(card: card, width: width, levelRank: rank)
-                    }
+            for rank in 2...14 {
+                for suit in 0...3 {
+                    let card = Card(id: rank * 10 + suit, rank: rank,
+                                    suit: suit, joker: 0)
+                    _ = face(card: card, width: 58, levelRank: -1)
+                    _ = face(card: card, width: 58, levelRank: rank)
                 }
-                _ = face(card: Card(id: 901, rank: 0, suit: -1, joker: 1),
-                         width: width, levelRank: 2)
-                _ = face(card: Card(id: 902, rank: 0, suit: -1, joker: 2),
-                         width: width, levelRank: 2)
             }
+            _ = face(card: Card(id: 901, rank: 0, suit: -1, joker: 1),
+                     width: 58, levelRank: 2)
+            _ = face(card: Card(id: 902, rank: 0, suit: -1, joker: 2),
+                     width: 58, levelRank: 2)
             _ = back(width: 36)
             _ = back(width: 46)
             _ = dealingPill()
@@ -550,9 +573,12 @@ enum CardImageCache {
     }
 
     static func face(card: Card, width: CGFloat, levelRank: Int) -> UIImage {
+        // 统一按 58 宽渲染并缓存（v2.0.13）：调用方用图层 bounds
+        // 缩放到实际手牌宽，避免每个宽度各渲染一份拖慢预热。
+        let width: CGFloat = 58
         let badge: String? = (card.joker == 0 && card.rank == levelRank)
             ? (card.suit == 1 ? "配" : "级") : nil
-        let key = "face-\(card.rank)-\(card.suit)-\(card.joker)-\(badge ?? "")-\(Int(width))"
+        let key = "face-\(card.rank)-\(card.suit)-\(card.joker)-\(badge ?? "")"
         if let cached = cached(key) { return cached }
         let height = width * 1.42
         let corner = max(4, width * 0.12)
