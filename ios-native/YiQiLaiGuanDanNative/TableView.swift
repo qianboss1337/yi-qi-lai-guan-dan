@@ -69,16 +69,16 @@ struct TableView: View {
                 seatBadge(seat: 0).position(x: margin + 56, y: handTop - 34)
 
                 // 气泡
-                bubbleView(seat: 2).position(x: w / 2, y: 74)
+                bubbleView(seat: 2).position(x: w / 2 + 158, y: 34)
                 bubbleView(seat: 1).position(x: margin + 138, y: h * 0.34 - 42)
                 bubbleView(seat: 3).position(x: w - margin - 138, y: h * 0.34 - 42)
                 bubbleView(seat: 0).position(x: margin + 218, y: handTop - 34)
 
                 // 各座位最近出牌
-                playedZone(seat: 2).position(x: w / 2, y: h * 0.29)
+                playedZone(seat: 2).position(x: w / 2, y: h * 0.31)
                 playedZone(seat: 1).position(x: w * 0.27, y: h * 0.38)
                 playedZone(seat: 3).position(x: w * 0.73, y: h * 0.38)
-                playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 58)
+                playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 66)
 
                 if !vm.message.isEmpty {
                     messagePill.position(x: w / 2 + 30, y: h * 0.44)
@@ -310,12 +310,15 @@ struct TableView: View {
         }
     }
 
+    /// 倒计时闹钟在当前玩家面前居中（照网页版规格，四人统一大小）：
+    /// 对家在徽章下方居中，左右家在徽章与出牌区之间，
+    /// 自己在手牌上方正中；均不压徽章/手牌/按钮、不进灵动岛区域。
     private func clockPosition(w: CGFloat, h: CGFloat, handTop: CGFloat) -> CGPoint {
         switch vm.currentSeat {
-        case 1: return CGPoint(x: 150, y: h * 0.34)
-        case 2: return CGPoint(x: w / 2 + 104, y: 34)
-        case 3: return CGPoint(x: w - 150, y: h * 0.34)
-        default: return CGPoint(x: 150, y: handTop - 34)
+        case 1: return CGPoint(x: 146, y: h * 0.35)
+        case 2: return CGPoint(x: w / 2, y: 80)
+        case 3: return CGPoint(x: w - 146, y: h * 0.35)
+        default: return CGPoint(x: w / 2, y: handTop - 30)
         }
     }
 
