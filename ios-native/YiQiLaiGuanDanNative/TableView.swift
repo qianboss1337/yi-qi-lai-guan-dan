@@ -82,7 +82,7 @@ struct TableView: View {
                 // 头像位置按参考图（v2.0.31）：对家顶中、
                 // 左家左中、右家右中；己方头像进左下角底部栏
                 // （见 bottomControls），不再悬在手牌左上方。
-                seatBadge(seat: 2).position(x: w / 2, y: 34).zIndex(40)
+                seatBadge(seat: 2).position(x: w / 2, y: finishLabel(2) != nil ? 44 : 34).zIndex(40)
                 seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34).zIndex(40)
                 seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34).zIndex(40)
 
@@ -450,6 +450,24 @@ struct TableView: View {
         return i < labels.count ? labels[i] : nil
     }
 
+    /// 名次徽章配色：头游红金、二游橙、三游蓝、末游灰。
+    private func rankBadgeColors(_ label: String) -> [Color] {
+        switch label {
+        case "头游":
+            return [Color(red: 0.92, green: 0.30, blue: 0.18),
+                    Color(red: 0.72, green: 0.12, blue: 0.10)]
+        case "二游":
+            return [Color(red: 0.95, green: 0.55, blue: 0.16),
+                    Color(red: 0.80, green: 0.36, blue: 0.08)]
+        case "三游":
+            return [Color(red: 0.25, green: 0.48, blue: 0.85),
+                    Color(red: 0.14, green: 0.30, blue: 0.66)]
+        default:
+            return [Color(red: 0.45, green: 0.48, blue: 0.54),
+                    Color(red: 0.30, green: 0.33, blue: 0.38)]
+        }
+    }
+
     private func seatBadge(seat: Int, compact: Bool = false) -> some View {
         let isCurrent = vm.phase == .playing && vm.currentSeat == seat
         let isOurs = seat == 0 || seat == 2
@@ -485,6 +503,30 @@ struct TableView: View {
             .overlay(Circle().strokeBorder(
                 isCurrent ? Theme.goldLight : Theme.gold.opacity(0.6),
                 lineWidth: isCurrent ? 3 : 1.4))
+            .overlay(alignment: .top) {
+                // 名次徽章（v2.0.34 Hayden 追加）：出完牌后
+                // 头像头顶正上方红金徽章（头游/二游/三游/末游），
+                // 四人都加，不遮挡头像与名字
+                if let label = finishLabel(seat) {
+                    Text(label)
+                        .font(.system(size: 11, weight: .heavy,
+                                      design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(LinearGradient(
+                                colors: rankBadgeColors(label),
+                                startPoint: .top, endPoint: .bottom)))
+                        .overlay(Capsule().strokeBorder(
+                            Theme.goldLight, lineWidth: 1.2))
+                        .shadow(color: .black.opacity(0.5),
+                                radius: 3, y: 1)
+                        .offset(y: -13)
+                        .transition(.scale(scale: 0.6)
+                            .combined(with: .opacity))
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 // 剩余 ≤10 张警报灯：贴头像右上角闪烁（固定节奏，
                 // 不随牌数变少加速），出完/新一局自动消失
@@ -503,10 +545,10 @@ struct TableView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(isCurrent ? Theme.goldLight : Theme.cream)
                     .lineLimit(1)
-                if let label = finishLabel(seat) {
-                    Text(label)
-                        .font(.system(size: 11.5, weight: .heavy))
-                        .foregroundStyle(Theme.gold)
+                if finishLabel(seat) != nil {
+                    Text("已出完")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(Theme.cream.opacity(0.75))
                 } else {
                     // 发牌中计数由独立小标签观察 DealCounter 更新，
                     // 不触发整桌重建（v2.0.11 防掉帧）
@@ -528,6 +570,8 @@ struct TableView: View {
             .strokeBorder(isCurrent ? Theme.gold : Color.clear, lineWidth: 1.4))
         .scaleEffect(isCurrent ? 1.06 : 1.0)
         .animation(.easeInOut(duration: 0.25), value: isCurrent)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65),
+                   value: vm.finished.count)
     }
 
     @ViewBuilder
