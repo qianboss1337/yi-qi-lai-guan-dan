@@ -258,9 +258,17 @@ struct TableView: View {
                     tributePanel
                         .frame(maxWidth: min(520, w - 48))
                         .position(x: w / 2, y: h * 0.44)
+                        .zIndex(150)
                 }
                 if vm.phase == .settlement {
+                    // 结算面板图层最高（v2.0.36 Hayden 反馈）：
+                    // 以前面板没设 zIndex，出牌区（10）/底栏
+                    // （55/60）/操作组与右上按钮（70）/播报栏
+                    // （80）都浮在面板与半透明遮罩上面，最后一
+                    // 手牌还压在面板文字上。给面板 zIndex 200
+                    // 盖住牌桌全部元素，遮罩压暗整个牌桌。
                     settlementOverlay(w: w, h: h)
+                        .zIndex(200)
                 }
             }
             .frame(width: w, height: h)
@@ -502,12 +510,18 @@ struct TableView: View {
             .overlay(alignment: .top) {
                 // 名次徽章（v2.0.34 Hayden 追加）：出完牌后
                 // 头像头顶正上方红金徽章（头游/二游/三游/末游），
-                // 四人都加，不遮挡头像与名字
+                // 四人都加。v2.0.36 修己方压脸：己方紧凑头像
+                // 只有 34pt 宽，徽章文字被挤成竖排两行
+                // （头/游）变高后压住脸；fixedSize 强制单行
+                // 不折行，offset 抬高到徽章底边在头像顶边
+                // 之上，四人都不压脸。
                 if let label = finishLabel(seat) {
                     Text(label)
                         .font(.system(size: 11, weight: .heavy,
                                       design: .rounded))
                         .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2)
                         .background(
@@ -518,7 +532,7 @@ struct TableView: View {
                             Theme.goldLight, lineWidth: 1.2))
                         .shadow(color: .black.opacity(0.5),
                                 radius: 3, y: 1)
-                        .offset(y: -13)
+                        .offset(y: -20)
                         .transition(.scale(scale: 0.6)
                             .combined(with: .opacity))
                 }
