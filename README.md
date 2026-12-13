@@ -1,12 +1,12 @@
 # 一起来掼蛋
 
-一款掼蛋游戏（单机 + 局域网联机），有**网页版**、**iOS 全原生版**和**安卓版**三种玩法：网页版打开链接直接玩，原生版下载 IPA 侧载安装，120 帧流畅运行。三位 AI 陪打，真随机发牌、真人语音、热闹 BGM，规则与界面按主流掼蛋游戏习惯打磨。
+一款掼蛋游戏（单机 + 局域网联机），有**网页版**、**iOS 全原生版**和**安卓版**三种玩法：网页版打开链接直接玩，iOS 版下载 IPA 侧载安装、安卓版下载 APK 直接安装，120 帧流畅运行。三位 AI 陪打，真随机发牌、真人语音、热闹 BGM，规则与界面按主流掼蛋游戏习惯打磨。
 
-| | 网页版 | iOS 原生版 |
-|---|---|---|
-| 当前版本 | v1.3.9 | v2.1.6（安卓 v1.0.0） |
-| 玩法入口 | [在线游玩](https://qianboss1337.github.io/yi-qi-lai-guan-dan/) | GitHub Actions 工件下载 IPA 侧载 |
-| 平台 | 手机/电脑浏览器（横屏） | iPhone / iPad（iOS 17+） |
+| | 网页版 | iOS 原生版 | 安卓版 |
+|---|---|---|---|
+| 当前版本 | v1.3.9 | v2.1.6 | v1.0.0 |
+| 玩法入口 | [在线游玩](https://qianboss1337.github.io/yi-qi-lai-guan-dan/) | [Releases 下载 IPA](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/v2.1.6) 侧载 | [Releases 下载 APK](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/android-v1.0.0) 安装 |
+| 平台 | 手机/电脑浏览器（横屏） | iPhone / iPad | 安卓手机 |
 
 > 手机游玩请横屏，游戏为横屏设计，竖屏会提示旋转手机。原生版竖屏打开先播启动动画，播完转横屏进游戏并锁定横屏。
 
@@ -36,10 +36,9 @@ SwiftUI 全原生重写（无 WebView），规则与 AI 照网页版，桌面名
 
 ### 下载与安装
 
-1. 打开本仓库的 [Actions 页面](https://github.com/qianboss1337/yi-qi-lai-guan-dan/actions)，进入最新一次成功的 **Build IPA** 运行。
-2. 滑到页面底部 **Artifacts**，下载工件 `YiQiLaiGuanDan-ipa`。
-3. 解压得到 `YiQiLaiGuanDan.ipa`，用侧载工具（如 AltStore / SideStore / 爱思助手等）导入签名安装。
-4. 覆盖安装即可升级。
+1. 打开 [Releases 最新版 v2.1.6](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/v2.1.6)，下载附件 `YiQiLaiGuanDan-v2.1.6.ipa`。
+2. 用侧载工具（如 AltStore / SideStore / 爱思助手等）导入签名安装。
+3. 覆盖安装即可升级，数据保留。
 
 > IPA 为未签名包，必须经侧载工具用自己的 Apple ID 签名后安装，免费签名通常 7 天需重签。
 
@@ -75,6 +74,7 @@ SwiftUI 全原生重写（无 WebView），规则与 AI 照网页版，桌面名
 | `index.html` | 网页版单文件游戏（GitHub Pages 发布） |
 | `ios-native/` | iOS 全原生版源码（SwiftUI）、资源、测试（`tests/`）与工具（`tools/`） |
 | `ios/` | 原生版构建入口（只有一个 `project.yml` + 说明，跨目录引用 `ios-native/`） |
+| `android/` | 安卓版源码（Kotlin + Jetpack Compose，按 iOS 版一比一还原） |
 | `ios-shell-backup/` | 旧壳版（WKWebView）完整备份，可回退 |
 | `.github/workflows/` | GitHub Actions 打包配置（`build-ipa.yml`） |
 | `.gitignore` | 忽略本地工作素材（`assets-work/` 预览/候选/试听原图，不进仓库）与构建产物 |
@@ -122,4 +122,4 @@ SwiftUI 全原生重写（无 WebView），规则与 AI 照网页版，桌面名
 
 ## 安卓版（v1.0.0）
 
-Kotlin + Jetpack Compose 全原生，按 iOS 原生版 v2.1.6 一比一还原，源码在 `android/`。局域网联机与 iPhone 版同房互通（同 WiFi 自动发现、AI 补位、掉线托管重连）。APK 在 Releases 下载，允许未知来源后直接安装。更新日志：安卓版 v1.0.0 - 🤖 一起来掼蛋安卓版首发，与 iPhone 版局域网同房联机。
+Kotlin + Jetpack Compose 全原生，按 iOS 原生版 v2.1.6 一比一还原，源码在 `android/`。局域网联机与 iPhone 版同房互通（同 WiFi 自动发现、AI 补位、掉线托管重连）。APK 在 [Releases 安卓版 v1.0.0](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/android-v1.0.0) 下载，允许未知来源后直接安装。更新日志：安卓版 v1.0.0 - 🤖 一起来掼蛋安卓版首发，与 iPhone 版局域网同房联机。
