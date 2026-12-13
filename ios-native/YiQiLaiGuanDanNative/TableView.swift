@@ -1363,17 +1363,47 @@ struct TableView: View {
                     }
                     .frame(maxHeight: h * 0.42)
                 }
-                Button {
-                    SoundManager.shared.click()
-                    SoundManager.shared.haptic()
-                    vm.nextRound()
-                } label: {
-                    Text(buttonTitle)
-                        .font(.system(size: 20, weight: .black, design: .rounded))
-                        .padding(.horizontal, 52)
-                        .padding(.vertical, 14)
+                // 单机快速一局结算：再来一局 + 回到首页并排
+                // （v2.1.3 Hayden 要求）；完整对局/联机结算保持
+                // 原样单按钮。
+                if vm.mode == .quick && vm.netRole == .none {
+                    HStack(spacing: 16) {
+                        Button {
+                            SoundManager.shared.click()
+                            SoundManager.shared.haptic()
+                            vm.playAgainQuick()
+                        } label: {
+                            Text("再来一局")
+                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .padding(.horizontal, 40)
+                                .padding(.vertical, 14)
+                        }
+                        .buttonStyle(NavyGoldButtonStyle(prominent: true))
+                        Button {
+                            SoundManager.shared.click()
+                            SoundManager.shared.haptic()
+                            vm.nextRound()
+                        } label: {
+                            Text("回到首页")
+                                .font(.system(size: 20, weight: .black, design: .rounded))
+                                .padding(.horizontal, 40)
+                                .padding(.vertical, 14)
+                        }
+                        .buttonStyle(NavyGoldButtonStyle())
+                    }
+                } else {
+                    Button {
+                        SoundManager.shared.click()
+                        SoundManager.shared.haptic()
+                        vm.nextRound()
+                    } label: {
+                        Text(buttonTitle)
+                            .font(.system(size: 20, weight: .black, design: .rounded))
+                            .padding(.horizontal, 52)
+                            .padding(.vertical, 14)
+                    }
+                    .buttonStyle(NavyGoldButtonStyle(prominent: true))
                 }
-                .buttonStyle(NavyGoldButtonStyle(prominent: true))
             }
             .padding(.horizontal, 36)
             .padding(.vertical, 28)

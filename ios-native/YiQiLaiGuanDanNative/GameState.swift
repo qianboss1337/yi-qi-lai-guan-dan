@@ -323,6 +323,14 @@ final class GameViewModel: ObservableObject {
         scheduleStartRound(first: true)
     }
 
+    /// 快速一局结算「再来一局」（v2.1.3 Hayden 要求）：仅单机
+    /// 快速一局可用，直接按快速一局重新开局——AI 名字/头像重新
+    /// 随机、重新洗牌发牌并完整播放发牌动画。联机结算不走这里。
+    func playAgainQuick() {
+        guard mode == .quick, netRole == .none else { return }
+        startGame(mode: .quick)
+    }
+
     /// 结算后：快速一局回首页；整场结束则重置级别、重抽名字从打 2
     /// 重新开赛；否则下一局（带进贡）。
     func nextRound() {
@@ -1109,7 +1117,12 @@ final class GameViewModel: ObservableObject {
         }
         settlementText += " 本局倍数 ×\(mult)（炸弹 \(bombCount) 个）。\n" + rankLine
         if mode == .quick {
-            settlementText = "快速一局结果：\(winTeam == 0 ? "我方获胜" : "对方获胜") · 头游 \(names[f[0]]) · \(winTeam == 0 ? "我方" : "对方")升 \(up) 级。快速一局到此结束，点下面按钮回首页看结果。\n" + rankLine
+            // 单机快速一局有「再来一局」按钮（v2.1.3）；联机快速
+            // 一局结算保持原样，文案仍是回首页结束房间。
+            let ending = netRole == .none
+                ? "点「再来一局」直接重开，或回到首页。"
+                : "点下面按钮回首页看结果。"
+            settlementText = "快速一局结果：\(winTeam == 0 ? "我方获胜" : "对方获胜") · 头游 \(names[f[0]]) · \(winTeam == 0 ? "我方" : "对方")升 \(up) 级。快速一局到此结束，\(ending)\n" + rankLine
         }
         message = settlementTitle
         settlementInfo = NetSettlement(
