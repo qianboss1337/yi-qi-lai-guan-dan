@@ -6,6 +6,7 @@ import QuartzCore
 struct ContentView: View {
     @ObservedObject var vm: GameViewModel
     @ObservedObject var settings: AppSettings
+    @ObservedObject var lan: LanManager
 
     @State private var seenLandscape = false
     @State private var showLaunch = true
@@ -15,6 +16,7 @@ struct ContentView: View {
     init(vm: GameViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
         _settings = ObservedObject(wrappedValue: vm.settings)
+        _lan = ObservedObject(wrappedValue: vm.lan)
     }
 
     var body: some View {
@@ -51,6 +53,11 @@ struct ContentView: View {
                     SettingsView(settings: settings,
                                  onClose: { showSettings = false })
                         .zIndex(11)
+                }
+                if lan.showLobby {
+                    LanLobbyView(vm: vm)
+                        .transition(.opacity)
+                        .zIndex(15)
                 }
 
                 // 旋转提示在启动动画播完后才出现（动画期间锁竖屏）

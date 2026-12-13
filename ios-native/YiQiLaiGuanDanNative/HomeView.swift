@@ -25,6 +25,24 @@ struct HomeView: View {
                     Spacer(minLength: 0)
                     titleBlock(landscape: landscape)
                     modeButtons(landscape: landscape, width: geo.size.width)
+                    Button {
+                        SoundManager.shared.click()
+                        SoundManager.shared.haptic()
+                        vm.lan.openLobby()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "wifi")
+                            Text("局域网联机")
+                                .font(.system(size: 19, weight: .black,
+                                              design: .rounded))
+                            Text("同 WiFi · AI 补位")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .opacity(0.85)
+                        }
+                        .padding(.horizontal, 30)
+                        .padding(.vertical, landscape ? 9 : 12)
+                    }
+                    .buttonStyle(NavyGoldButtonStyle())
                     HStack(spacing: 14) {
                         smallButton("规则", icon: "book.fill") { onRules() }
                         smallButton("设置", icon: "gearshape.fill") { onSettings() }
@@ -37,7 +55,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.0.37")
+                        Text("v2.1.0")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)

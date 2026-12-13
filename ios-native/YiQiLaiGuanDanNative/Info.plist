@@ -20,6 +20,12 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>局域网联机需要访问本地网络，才能发现同一 WiFi 下朋友创建的房间并加入对局。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_yiqilaiguandan._tcp</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

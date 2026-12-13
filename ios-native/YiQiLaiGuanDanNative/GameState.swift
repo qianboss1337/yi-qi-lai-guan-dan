@@ -54,6 +54,7 @@ enum DealTiming {
     static let total = 2.82             // 播完自动衔接进贡/开打
 }
 enum Screen { case home, game }
+enum NetRole { case none, host, guest }
 enum Phase { case idle, dealing, tribute, playing, settlement }
 
 struct PlayRecord: Identifiable {
@@ -161,6 +162,29 @@ final class GameViewModel: ObservableObject {
     let dealCounter = DealCounter()
     @Published var firstMarkSeat: Int = -1              // 首出标记座位（首手出/不出后消失）
 
+    // MARK: 局域网联机状态（v2.1.0）
+    /// 联机角色：none 单机 / host 主机权威（seat0=房主）/ guest 客人镜像。
+    var netRole: NetRole = .none
+    /// 主机坐标下的真人座位（含房主 0）；客人侧为旋转后真人座位。
+    var netHumanSeats: Set<Int> = []
+    /// 远程真人托管/掉线座位（主机坐标），由 AI 代打。
+    var netTrusteeSeats: Set<Int> = []
+    /// 客人自己在主机坐标的座位号。
+    var netMySeat: Int = 0
+    /// 联机自测加速（AI 思考/发牌衔接缩短），仅自测时开。
+    var netSelfTestFast = false
+    let lan = LanManager()
+    private var netEventSeq: Int = 0
+    private var lastNetEvent: NetEvent? = nil
+    private var netVoiceSeq: Int = 0
+    private var recentNetVoices: [NetVoice] = []
+    private var guestLastEventSeq: Int = 0
+    private var guestLastVoiceSeq: Int = 0
+    private var guestDealSeq: Int = -1
+    private var dealSeqCounter: Int = 0
+    private var settlementInfo: NetSettlement? = nil
+    private var guestAlarmSeats: Set<Int> = []
+
     let settings: AppSettings
 
     // LEVELS = [2..14]，下标 12 即打 A
@@ -204,6 +228,7 @@ final class GameViewModel: ObservableObject {
         // 预热尽早启动（v2.0.13）：在启动动画播出前就开始后台
         // 预渲染牌面图/预加载语音/预建音效播放器池，等用户点
         // 进对局时早已就绪，不与发牌抢主线程和 CPU。
+        lan.vm = self
         CardImageCache.prewarm()
         SoundManager.shared.preloadVoiceData()
         SoundManager.shared.prepareDealSounds()
@@ -259,6 +284,7 @@ final class GameViewModel: ObservableObject {
     // MARK: 开局 / 回合流转
 
     func startGame(mode: GameMode) {
+        netReset()
         self.mode = mode
         teamLevelIdx = [0, 0]
         roundLevel = levels[0]
@@ -273,6 +299,10 @@ final class GameViewModel: ObservableObject {
 
     /// 重开本局：重新发牌，级别不变，名字不变；不进贡，红桃 3 先出。
     func restartRound() {
+        if netRole == .guest {
+            message = "只有房主可以重开本局"
+            return
+        }
         trustee = false
         matchOver = false
         screen = .game
@@ -282,7 +312,12 @@ final class GameViewModel: ObservableObject {
     /// 结算后：快速一局回首页；整场结束则重置级别、重抽名字从打 2
     /// 重新开赛；否则下一局（带进贡）。
     func nextRound() {
+        if netRole == .guest {
+            message = mode == .quick ? "等待房主结束房间" : "等待房主开始下一局"
+            return
+        }
         if mode == .quick {
+            if netRole == .host { lan.endRoomAsHost() }
             goHome()
             return
         }
@@ -302,6 +337,12 @@ final class GameViewModel: ObservableObject {
     }
 
     func goHome() {
+        if netRole == .host {
+            lan.endRoomAsHost()
+        } else if netRole == .guest {
+            lan.leaveRoom()
+            return
+        }
         gameToken += 1
         turnSeq += 1
         stopCountdown()
@@ -322,8 +363,9 @@ final class GameViewModel: ObservableObject {
 
     private func randomizeAINames() {
         var newNames = names
-        newNames[0] = "你"
+        if netRole == .none { newNames[0] = "你" }
         for seat in 1...3 {
+            if netHumanSeats.contains(seat) { continue }
             let pool = namePools[seat] ?? []
             if pool.isEmpty { continue }
             // 避免与上一局同座位重名（网页版同款处理）
@@ -335,6 +377,10 @@ final class GameViewModel: ObservableObject {
         // 真人头像同批分配（v2.0.29）：两位男 AI 随机分男1/男2
         // 不重复，女 AI 随机女1/女2；调用时机与名字一致
         // （开新对局/整场重开才重抽，局间不变，快速一局每局抽）。
+        if netRole != .none {
+            names = newNames
+            return
+        }
         let males = ["AvatarMale1", "AvatarMale2"].shuffled()
         let female = ["AvatarFemale1", "AvatarFemale2"]
             .randomElement() ?? "AvatarFemale1"
@@ -400,6 +446,8 @@ final class GameViewModel: ObservableObject {
             note = res.note
             tributeNote = res.note
         }
+        dealSeqCounter += 1
+        settlementInfo = nil
         pendingLeader = leader
         pendingNote = note
         currentSeat = leader
@@ -462,8 +510,10 @@ final class GameViewModel: ObservableObject {
             self.finishDeal()
         }
         dealWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + DealTiming.total,
-                                      execute: work)
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + (netSelfTestFast ? 0.6 : DealTiming.total),
+            execute: work)
+        netBroadcast()
     }
 
     private func finishDeal() {
@@ -488,7 +538,10 @@ final class GameViewModel: ObservableObject {
                 self.beginPlaying(leader: leader)
             }
             dealWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + (netSelfTestFast ? 0.3 : 1.6),
+                execute: work)
+            netBroadcast()
         } else {
             beginPlaying(leader: leader)
         }
@@ -601,11 +654,17 @@ final class GameViewModel: ObservableObject {
         armCountdown()
         aiThinkingSeat = -1
         stopNoBeat()
-        if seat != 0 || trustee {
+        let remoteHumanWaiting = netRole == .host && seat != 0
+            && netHumanSeats.contains(seat)
+            && !netTrusteeSeats.contains(seat)
+        if remoteHumanWaiting {
+            // 等远程真人出牌，主机倒计时兜底超时自动处理
+        } else if seat != 0 || trustee {
             scheduleAI(seat: seat)
         } else {
             checkNoBeat()
         }
+        netBroadcast()
     }
 
     /// 无牌可管检测（v2.0.34 按截图定版）：己方跟牌回合、
@@ -633,6 +692,10 @@ final class GameViewModel: ObservableObject {
         guard noBeat, isPlayerTurn, !trustee else { return }
         stopNoBeat()
         selected = []
+        if netRole == .guest {
+            lan.guestSendPass()
+            return
+        }
         doPass(seat: 0)
     }
 
@@ -672,14 +735,23 @@ final class GameViewModel: ObservableObject {
     }
 
     private func onCountdownTimeout() {
-        guard phase == .playing, currentSeat == 0, !trustee else { return }
-        if let last = lastPlay, last.seat != 0 {
+        guard phase == .playing, netRole != .guest else { return }
+        let seat = currentSeat
+        if seat == 0 && trustee { return }
+        if netRole == .host && seat != 0
+            && (!netHumanSeats.contains(seat)
+                || netTrusteeSeats.contains(seat)) {
+            return   // AI/托管座位由 scheduleAI 出牌，不走超时
+        }
+        if let last = lastPlay, last.seat != seat {
             selected = []
-            doPass(seat: 0)
-            message = "考虑超时，自动不出"
+            doPass(seat: seat)
+            message = seat == 0 ? "考虑超时，自动不出"
+                : "\(names[seat]) 考虑超时，自动不出"
+            netBroadcast()
         } else {
             // 领出超时：自动出最小一手
-            let hints = AI.hint(hand: hands[0], last: nil, level: roundLevel)
+            let hints = AI.hint(hand: hands[seat], last: nil, level: roundLevel)
             let smallest = hints.min(by: { a, b in
                 let ia = Rules.analyze(a, level: roundLevel)
                 let ib = Rules.analyze(b, level: roundLevel)
@@ -687,8 +759,10 @@ final class GameViewModel: ObservableObject {
             })
             if let lead = smallest {
                 selected = []
-                doPlay(seat: 0, cards: lead)
-                message = "考虑超时，系统帮你出了最小的牌"
+                doPlay(seat: seat, cards: lead)
+                message = seat == 0 ? "考虑超时，系统帮你出了最小的牌"
+                    : "\(names[seat]) 考虑超时，系统帮出最小的牌"
+                netBroadcast()
             }
         }
     }
@@ -719,8 +793,10 @@ final class GameViewModel: ObservableObject {
             + (lastCombo == nil ? 0.35
                : (lastCombo!.isBombClass ? 0.55 : 0.15))
             + (opponentMin <= 2 || partnerRemaining <= 2 ? 0.2 : 0)
-        let budget = min(2.5, max(1.2,
-            1.05 + complexity * 0.9 + Double.random(in: 0...0.25)))
+        let budget = netSelfTestFast
+            ? Double.random(in: 0.12...0.3)
+            : min(2.5, max(1.2,
+                1.05 + complexity * 0.9 + Double.random(in: 0...0.25)))
         let deadline = Date().addingTimeInterval(budget)
         aiThinkingSeat = seat
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -736,6 +812,9 @@ final class GameViewModel: ObservableObject {
                       self.currentSeat == seat else { return }
                 self.aiThinkingSeat = -1
                 if seat == 0 && !self.trustee { return }
+                if self.netRole == .host && seat != 0
+                    && self.netHumanSeats.contains(seat)
+                    && !self.netTrusteeSeats.contains(seat) { return }
                 if let cs = decision.cards {
                     self.doPlay(seat: seat, cards: cs)
                 } else {
@@ -859,6 +938,11 @@ final class GameViewModel: ObservableObject {
             message = "\(names[seat]) 出了 \(info.name)（\(cards.count) 张）"
         }
 
+        netEventSeq += 1
+        lastNetEvent = NetEvent(seq: netEventSeq, kind: "play",
+                                seat: seat,
+                                cardIds: cards.map { $0.id },
+                                bubble: bubbleText)
         advance(fromSeat: seat)
     }
 
@@ -895,7 +979,10 @@ final class GameViewModel: ObservableObject {
         speak(seat: seat, key: pick.0, text: pick.1)
         setBubble(seat: seat, text: pick.1)
         message = "\(names[seat]) 不出"
-
+        netEventSeq += 1
+        lastNetEvent = NetEvent(seq: netEventSeq, kind: "pass",
+                                seat: seat, cardIds: [],
+                                bubble: pick.1)
         advance(fromSeat: seat)
     }
 
@@ -989,6 +1076,10 @@ final class GameViewModel: ObservableObject {
             settlementText = "快速一局结果：\(winTeam == 0 ? "我方获胜" : "对方获胜") · 头游 \(names[f[0]]) · \(winTeam == 0 ? "我方" : "对方")升 \(up) 级。快速一局到此结束，点下面按钮回首页看结果。\n" + rankLine
         }
         message = settlementTitle
+        settlementInfo = NetSettlement(
+            finished: f, winTeam: winTeam, partnerRank: partnerRank,
+            up: up, matchWin: matchWin, bombCount: bombCount,
+            roundLevelAfter: roundLevel)
 
         if winTeam == 0 {
             SoundManager.shared.winSound()
@@ -1019,10 +1110,14 @@ final class GameViewModel: ObservableObject {
 
         // 稍停留让最后一手看清，再弹结算（网页版延时 650ms）
         let token = gameToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { [weak self] in
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + (netSelfTestFast ? 0.25 : 0.65)) {
+            [weak self] in
             guard let self = self, self.gameToken == token else { return }
             self.phase = .settlement
+            self.netBroadcast()
         }
+        netBroadcast()
     }
 
     // MARK: 特效 / 气泡 / 语音文本
@@ -1085,6 +1180,14 @@ final class GameViewModel: ObservableObject {
     private func speak(seat: Int, key: String, text: String) {
         _ = text   // 气泡整句由调用方 setBubble 设置，这里只发语音键
         SoundManager.shared.speak(seat: seat, key: key)
+        if netRole == .host {
+            netVoiceSeq += 1
+            recentNetVoices.append(NetVoice(seq: netVoiceSeq,
+                                            seat: seat, key: key))
+            if recentNetVoices.count > 24 {
+                recentNetVoices.removeFirst(recentNetVoices.count - 24)
+            }
+        }
     }
 
     /// 牌面口头叫法：A=尖 K=凯 Q=圈 J=勾，其余数字中文。
@@ -1236,6 +1339,13 @@ final class GameViewModel: ObservableObject {
             return
         }
         SoundManager.shared.click()
+        if netRole == .guest {
+            lan.guestSendPlay(cardIds: cs.map { $0.id })
+            selected = []
+            stopNoBeat()
+            message = "已出牌，等待主机确认…"
+            return
+        }
         doPlay(seat: 0, cards: cs)
     }
 
@@ -1244,6 +1354,12 @@ final class GameViewModel: ObservableObject {
         guard let last = lastPlay, last.seat != 0 else {
             SoundManager.shared.error()
             message = "这一轮由你先出，不能不出"
+            return
+        }
+        if netRole == .guest {
+            lan.guestSendPass()
+            selected = []
+            stopNoBeat()
             return
         }
         doPass(seat: 0)
@@ -1409,6 +1525,16 @@ final class GameViewModel: ObservableObject {
     }
 
     func setTrustee(_ on: Bool) {
+        if netRole == .guest {
+            if trustee == on { return }
+            trustee = on
+            if on { stopNoBeat() }
+            SoundManager.shared.click()
+            lan.guestSendTrustee(on)
+            message = on ? "已开启托管，AI 替你出牌 · 点任意手牌或再点托管取消"
+                         : "已取消托管，恢复手动出牌"
+            return
+        }
         trustee = on
         if on { stopNoBeat() }
         SoundManager.shared.click()
@@ -1429,5 +1555,431 @@ final class GameViewModel: ObservableObject {
             }
             message = "已取消托管，恢复手动出牌"
         }
+    }
+}
+
+// MARK: - 局域网联机（v2.1.0）
+
+extension GameViewModel {
+
+    /// 房主开局：真人座位用昵称/头像，空位 AI 补位（名字按座位池随机）。
+    func startLanGame(mode: GameMode, humanNames: [Int: String],
+                      humanAvatars: [Int: String]) {
+        netRole = .host
+        netHumanSeats = Set(humanNames.keys)
+        netTrusteeSeats = []
+        netMySeat = 0
+        self.mode = mode
+        teamLevelIdx = [0, 0]
+        roundLevel = levels[0]
+        lastFinish = nil
+        matchOver = false
+        trustee = false
+        var newNames = names
+        var newAvatars = avatarResources
+        let aiAvatars = [1: "AvatarMale1", 2: "AvatarMale2",
+                         3: "AvatarFemale1"]
+        for seat in 0..<4 {
+            if let n = humanNames[seat] {
+                newNames[seat] = n
+                newAvatars[seat] = humanAvatars[seat]
+                    ?? (seat == 0 ? "AvatarSelf" : (aiAvatars[seat] ?? "AvatarMale1"))
+            } else if seat > 0 {
+                let pool = namePools[seat] ?? ["AI"]
+                newNames[seat] = pool[Int.random(in: 0..<pool.count)]
+                newAvatars[seat] = aiAvatars[seat] ?? "AvatarMale1"
+            }
+        }
+        names = newNames
+        avatarResources = newAvatars
+        screen = .game
+        SoundManager.shared.setBGM(settings.bgm)
+        scheduleStartRound(first: true)
+    }
+
+    func netReset() {
+        netRole = .none
+        netHumanSeats = []
+        netTrusteeSeats = []
+        netMySeat = 0
+        lastNetEvent = nil
+        recentNetVoices = []
+        guestLastEventSeq = 0
+        guestLastVoiceSeq = 0
+        guestDealSeq = -1
+        settlementInfo = nil
+    }
+
+    func netBroadcast() {
+        if netRole == .host {
+            lan.broadcastSnapshot()
+        }
+    }
+
+    // MARK: 主机：远程操作校验
+
+    func netRemotePlay(seat: Int, cardIds: [Int]) -> String? {
+        guard netRole == .host, phase == .playing else {
+            return "现在不能出牌"
+        }
+        guard currentSeat == seat else { return "还没轮到你" }
+        let handIds = Set(hands[seat].map { $0.id })
+        guard Set(cardIds).isSubset(of: handIds),
+              cardIds.count == Set(cardIds).count, !cardIds.isEmpty
+        else { return "手牌数据不对" }
+        let cards = hands[seat].filter { cardIds.contains($0.id) }
+        guard let info = Rules.analyze(cards, level: roundLevel) else {
+            return "这不是合法牌型"
+        }
+        if let last = lastPlay, last.seat != seat,
+           let lastCombo = last.combo,
+           !Rules.canBeat(info, lastCombo) {
+            return "管不住上家的\(lastCombo.name)"
+        }
+        doPlay(seat: seat, cards: cards)
+        return nil
+    }
+
+    func netRemotePass(seat: Int) -> String? {
+        guard netRole == .host, phase == .playing else {
+            return "现在不能不出"
+        }
+        guard currentSeat == seat else { return "还没轮到你" }
+        guard let last = lastPlay, last.seat != seat else {
+            return "这一轮由你先出，不能不出"
+        }
+        doPass(seat: seat)
+        return nil
+    }
+
+    func netSetTrustee(seat: Int, on: Bool) {
+        guard netRole == .host else { return }
+        if on {
+            netTrusteeSeats.insert(seat)
+            if phase == .playing && currentSeat == seat {
+                scheduleAI(seat: seat)
+            }
+        } else {
+            netTrusteeSeats.remove(seat)
+            if phase == .playing && currentSeat == seat {
+                aiWork?.cancel(); aiWork = nil
+                aiThinkingSeat = -1
+                countdown = 15
+                armCountdown()
+            }
+        }
+        netBroadcast()
+    }
+
+    func netSeatDisconnected(seat: Int) {
+        guard netRole == .host else { return }
+        netTrusteeSeats.insert(seat)
+        message = "\(names[seat]) 掉线，AI 托管继续"
+        if phase == .playing && currentSeat == seat {
+            scheduleAI(seat: seat)
+        }
+        netBroadcast()
+    }
+
+    func netSeatReconnected(seat: Int) {
+        guard netRole == .host else { return }
+        netTrusteeSeats.remove(seat)
+        message = "\(names[seat]) 已重连"
+        if phase == .playing && currentSeat == seat {
+            aiWork?.cancel(); aiWork = nil
+            aiThinkingSeat = -1
+            countdown = 15
+            armCountdown()
+        }
+        netBroadcast()
+    }
+
+    // MARK: 主机：生成快照（只含收件人手牌）
+
+    func makeNetSnapshot(forSeat seat: Int,
+                         onlineSeats: [Int]) -> NetSnapshot {
+        let partner = (seat + 2) % 4
+        let partnerIds = (finished.contains(seat)
+                          && !finished.contains(partner))
+            ? hands[partner].map { $0.id } : []
+        let phaseText: String
+        switch phase {
+        case .dealing: phaseText = "dealing"
+        case .tribute: phaseText = "tribute"
+        case .playing: phaseText = "playing"
+        case .settlement: phaseText = "settlement"
+        case .idle: phaseText = "playing"
+        }
+        var bubbleDict: [String: String] = [:]
+        for (s, t) in bubble { bubbleDict[String(s)] = t }
+        return NetSnapshot(
+            phase: phaseText,
+            mode: mode == .quick ? "quick" : "full",
+            yourSeat: seat,
+            handIds: hands[seat].map { $0.id },
+            partnerHandIds: partnerIds,
+            counts: hands.map { $0.count },
+            names: names,
+            avatars: avatarResources,
+            humanSeats: Array(netHumanSeats).sorted(),
+            trusteeSeats: Array(netTrusteeSeats).sorted(),
+            onlineSeats: onlineSeats,
+            currentSeat: currentSeat,
+            firstMarkSeat: firstMarkSeat,
+            aiThinkingSeat: aiThinkingSeat,
+            lastPlaySeat: lastPlay?.seat ?? -1,
+            lastPlayIds: lastPlay?.cards.map { $0.id } ?? [],
+            tablePlays: tablePlays.values.map {
+                NetTablePlay(seat: $0.seat,
+                             cardIds: $0.cards.map { $0.id })
+            },
+            finished: finished,
+            roundLevel: roundLevel,
+            teamLevelIdx: teamLevelIdx,
+            countdown: countdown,
+            message: message,
+            tributeNote: tributeNote,
+            bubble: bubbleDict,
+            settlement: settlementInfo,
+            matchOver: matchOver,
+            event: lastNetEvent,
+            voices: recentNetVoices,
+            dealSeq: dealSeqCounter)
+    }
+
+    // MARK: 客人：应用快照（座位旋转到自己在底部）
+
+    func applyNetSnapshot(_ snap: NetSnapshot) {
+        netRole = .guest
+        netMySeat = snap.yourSeat
+        let r = snap.yourSeat
+        func rot(_ seat: Int) -> Int {
+            return seat < 0 ? -1 : (seat - r + 4) % 4
+        }
+        let deck = Rules.makeDeck()
+        let byId = Dictionary(uniqueKeysWithValues: deck.map { ($0.id, $0) })
+        func cards(_ ids: [Int]) -> [Card] {
+            return ids.compactMap { byId[$0] }
+        }
+
+        mode = snap.mode == "quick" ? .quick : .full
+        roundLevel = snap.roundLevel
+        let myTeam = r % 2
+        if snap.teamLevelIdx.count == 2 {
+            teamLevelIdx = [snap.teamLevelIdx[myTeam],
+                            snap.teamLevelIdx[1 - myTeam]]
+        }
+        names = (0..<4).map { snap.names[(r + $0) % 4] }
+        avatarResources = (0..<4).map { snap.avatars[(r + $0) % 4] }
+        avatarResources[0] = "AvatarSelf"
+        netHumanSeats = Set(snap.humanSeats.map { rot($0) })
+        matchOver = snap.matchOver
+        message = snap.message
+        tributeNote = snap.tributeNote
+        finished = snap.finished.map { rot($0) }
+        currentSeat = rot(snap.currentSeat)
+        firstMarkSeat = rot(snap.firstMarkSeat)
+        aiThinkingSeat = rot(snap.aiThinkingSeat)
+        countdown = snap.countdown
+
+        // 手牌：本人真实手牌；对家已出完可见时真实牌；其余占位计数
+        let myHand = cards(snap.handIds)
+        let handChanged = Set(myHand.map { $0.id })
+            != Set(hands[0].map { $0.id })
+        var newHands: [[Card]] = [[], [], [], []]
+        for local in 0..<4 {
+            let hostSeat = (r + local) % 4
+            let count = local < snap.counts.count
+                ? snap.counts[hostSeat] : 0
+            if local == 0 {
+                newHands[0] = myHand
+            } else if local == 2 && !snap.partnerHandIds.isEmpty {
+                newHands[2] = cards(snap.partnerHandIds)
+            } else {
+                newHands[local] = (0..<count).map { i in
+                    Card(id: -1000 - local * 100 - i,
+                         rank: 2, suit: 0, joker: 0)
+                }
+            }
+        }
+        hands = newHands
+        if handChanged {
+            selected = selected.intersection(Set(myHand.map { $0.id }))
+            if grouped {
+                groupedGroups = AI.groupHand(hand: hands[0],
+                                             level: roundLevel)
+                hands[0] = groupedGroups.flatMap { $0 }
+            } else {
+                hands[0] = Rules.sortedHand(hands[0], level: roundLevel)
+            }
+        }
+
+        // 桌面出牌
+        var plays: [Int: PlayRecord] = [:]
+        for tp in snap.tablePlays {
+            let cs = cards(tp.cardIds)
+            plays[rot(tp.seat)] = PlayRecord(
+                id: tp.seat + 1, seat: rot(tp.seat), cards: cs,
+                combo: cs.isEmpty ? nil
+                    : Rules.analyze(cs, level: roundLevel))
+        }
+        tablePlays = plays
+        if snap.lastPlaySeat >= 0, !snap.lastPlayIds.isEmpty {
+            let cs = cards(snap.lastPlayIds)
+            lastPlay = PlayRecord(
+                id: 999, seat: rot(snap.lastPlaySeat), cards: cs,
+                combo: Rules.analyze(cs, level: roundLevel))
+        } else {
+            lastPlay = nil
+        }
+
+        // 阶段与发牌动画
+        let newPhase: Phase
+        switch snap.phase {
+        case "dealing": newPhase = .dealing
+        case "tribute": newPhase = .tribute
+        case "settlement": newPhase = .settlement
+        default: newPhase = .playing
+        }
+        if snap.dealSeq != guestDealSeq {
+            guestDealSeq = snap.dealSeq
+            grouped = false
+            groupedGroups = []
+            selected = []
+            trustee = false
+            guestAlarmSeats = []
+            dealStartedAt = Date()
+            dealCounter.counts = [0, 0, 0, 0]
+            let seq = snap.dealSeq
+            for round in 0..<7 {
+                let count = min(27, (round + 1) * 4)
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + 0.5 + Double(round) * 0.24) {
+                    [weak self] in
+                    guard let self = self,
+                          self.guestDealSeq == seq,
+                          self.phase == .dealing else { return }
+                    self.dealCounter.counts = [count, count, count, count]
+                }
+            }
+        }
+        phase = newPhase
+        trustee = snap.trusteeSeats.contains(r)
+        if phase != .dealing {
+            dealCounter.counts = snap.counts.map { min($0, 27) }
+            // 旋转计数顺序与本地座位对齐
+            dealCounter.counts = (0..<4).map {
+                snap.counts[(r + $0) % 4]
+            }
+        }
+        screen = .game
+
+        // 结算文案按客人视角重建（我方/对方）
+        if let info = snap.settlement {
+            let strings = settlementStrings(info: info, viewerSeat: r)
+            settlementTitle = strings.title
+            settlementText = strings.text
+        }
+
+        // 气泡（变化才刷新过期计时）
+        for (key, text) in snap.bubble {
+            if let hostSeat = Int(key) {
+                let local = rot(hostSeat)
+                if bubble[local] != text {
+                    setBubble(seat: local, text: text)
+                }
+            }
+        }
+
+        // 语音（按序号去重，座位旋转后音色跟相对位置）
+        for v in snap.voices.sorted(by: { $0.seq < $1.seq })
+        where v.seq > guestLastVoiceSeq {
+            guestLastVoiceSeq = v.seq
+            SoundManager.shared.speak(seat: rot(v.seat), key: v.key)
+        }
+
+        // 出牌/不出事件：音效 + 特效
+        if let ev = snap.event, ev.seq > guestLastEventSeq {
+            guestLastEventSeq = ev.seq
+            let local = rot(ev.seat)
+            if ev.kind == "play" {
+                let cs = cards(ev.cardIds)
+                SoundManager.shared.playCardsSound()
+                if let info = Rules.analyze(cs, level: roundLevel) {
+                    if info.type == .bomb || info.type == .jokerBomb {
+                        SoundManager.shared.bombSound()
+                        SoundManager.shared.haptic()
+                    }
+                    showFx(info: info, cards: cs, seat: local)
+                }
+            } else {
+                SoundManager.shared.passSound()
+            }
+        }
+
+        // 剩 10 张警报（每座位每局一次，与单机一致）
+        for local in 0..<4 {
+            let count = hands[local].count
+            if count <= 10 && count > 0 && phase == .playing
+                && !guestAlarmSeats.contains(local)
+                && snap.dealSeq == guestDealSeq {
+                // 只在从 >10 降下来时响：用已记录集合防重复，
+                // 首帧 27 张不会误触发
+                if count == 10 {
+                    guestAlarmSeats.insert(local)
+                    SoundManager.shared.alarmSound()
+                }
+            }
+        }
+
+        // 本地倒计时显示（主机权威超时，客人只显示）
+        if phase == .playing {
+            turnSeq += 1
+            armCountdown()
+            if currentSeat == 0 && !trustee {
+                checkNoBeat()
+            } else {
+                stopNoBeat()
+            }
+        } else {
+            stopCountdown()
+            stopNoBeat()
+        }
+    }
+
+    /// 结算标题/正文按观看者座位生成（我方=观看者所在队）。
+    private func settlementStrings(info: NetSettlement,
+                                   viewerSeat: Int)
+        -> (title: String, text: String) {
+        let r = viewerSeat
+        let rotatedNames = (0..<4).map { names[$0] }
+        _ = rotatedNames
+        let viewerTeam = viewerSeat % 2
+        let win = info.winTeam == viewerTeam
+        let rankNames = ["头游", "二游", "三游", "末游"]
+        var rankLine = ""
+        for (i, hostSeat) in info.finished.enumerated() {
+            let local = (hostSeat - r + 4) % 4
+            rankLine += "\(rankNames[i]) \(names[local])\(local % 2 == 0 ? "（我方）" : "（对方）")"
+            if i < 3 { rankLine += " · " }
+        }
+        let mult = min(32, Int(pow(2.0, Double(info.bombCount))))
+        let title: String
+        var text: String
+        if info.matchWin {
+            title = "🏆 \(win ? "我方" : "对方") 赢下整场！"
+            text = "打 A 成功，全场结束。点击下一局重新从打 2 开始。"
+        } else {
+            title = win ? "我方获胜" : "对方获胜"
+            text = "\(win ? "我方" : "对方")头游，队友第 \(info.partnerRank) 名，升 \(info.up) 级。下一局打 \(rankText(info.roundLevelAfter))。"
+        }
+        text += " 本局倍数 ×\(mult)（炸弹 \(info.bombCount) 个）。\n" + rankLine
+        if mode == .quick {
+            let firstLocal = (info.finished.first.map {
+                ($0 - r + 4) % 4
+            } ?? 0)
+            text = "快速一局结果：\(win ? "我方获胜" : "对方获胜") · 头游 \(names[firstLocal]) · \(win ? "我方" : "对方")升 \(info.up) 级。快速一局到此结束，点下面按钮回首页看结果。\n" + rankLine
+        }
+        return (title, text)
     }
 }
