@@ -24,11 +24,12 @@ struct TableView: View {
     // 炸弹震屏偏移（v2.0.15 牌型特效，Core Animation 层在 ComboFxView）
     @State private var shakeOffset: CGFloat = 0
 
-    // 按住空白透明化（v2.1.4 Hayden 按参考视频要求）：
-    // 对局中按住牌桌空白处超过约 0.25 秒，己方手牌（横排/
-    // 理牌列式/对家牌）与倒计时圆环变半透明，透看牌桌与
-    // 打出的牌；松开恢复。短点仍是取消选中/无牌可管过牌，
-    // 按住松开不触发取消/过牌；操作按钮保持正常不透明。
+    // 按住空白透明化（v2.1.4 Hayden 按参考视频要求；
+    // v2.1.7 Hayden 要求去除延迟）：对局中手指一按下牌桌
+    // 空白处，己方手牌（横排/理牌列式/对家牌）与倒计时
+    // 圆环立即变半透明，透看牌桌与打出的牌；松开立即
+    // 恢复。短点仍是取消选中/无牌可管过牌，按住看牌后
+    // 松开不触发取消/过牌；操作按钮保持正常不透明。
     @State private var peekTransparent = false
 
     private var scaleFactor: CGFloat { CGFloat(settings.scale) / 100.0 }
@@ -131,7 +132,7 @@ struct TableView: View {
                 if vm.phase == .playing && vm.currentSeat != 0 {
                     clockView
                         .opacity(peekTransparent ? 0.4 : 1)
-                        .animation(.easeInOut(duration: 0.18),
+                        .animation(.easeOut(duration: 0.08),
                                    value: peekTransparent)
                         .position(clockPosition(w: w, h: h, handTop: handTop))
                         .zIndex(65)
@@ -338,68 +339,58 @@ struct TableView: View {
         }
     }
 
-    // MARK: - 按住空白透明化（v2.1.4）
+    // MARK: - 按住空白透明化（v2.1.4，v2.1.7 去延迟）
 
-    /// 空白区域按压手势：短点执行 onTap（取消选中/无牌可管
-    /// 过牌/取消托管，与原来一致）；按住超过约 0.25 秒进入
-    /// 透明化（手牌+倒计时半透明），松开恢复且不执行 onTap。
-    /// 按住前明显移动（>12pt）取消透明化计时、也不算点按，
-    /// 与滑动选牌不冲突（选牌手势起点在牌面，不走这里）。
+    /// 空白区域按压手势：手指按下立即透明化（无长按等待，
+    /// v2.1.7 Hayden 要求），松开立即恢复。短点（按下不足
+    /// 约 0.25 秒且基本没移动）松开时执行 onTap（取消选中/
+    /// 无牌可管过牌/取消托管，与原来一致）；按住看牌达到
+    /// 约 0.25 秒后松开只恢复不透明、不执行 onTap，免得
+    /// 看完牌松手误取消选中或误过牌。0.25 秒现在只用于
+    /// 区分短点与按住，不再延迟透明化。明显移动（>10pt）
+    /// 松开不算点按；滑动选牌起点在牌面，不走这里，不受
+    /// 影响。
     private func blankPressGesture(
         onTap: @escaping () -> Void) -> some Gesture {
         DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if abs(value.translation.width) > 12
-                    || abs(value.translation.height) > 12 {
-                    cancelPeekTimer()
-                } else {
-                    beginPeekPress()
-                }
+            .onChanged { _ in
+                beginPeekPress()
             }
             .onEnded { value in
-                let wasPeek = endPeekPress()
-                guard !wasPeek,
+                let heldLong = endPeekPress()
+                guard !heldLong,
                       abs(value.translation.width) < 10,
                       abs(value.translation.height) < 10 else { return }
                 onTap()
             }
     }
 
-    /// 按压开始：对局中（playing，含托管/联机）才计时，
-    /// 0.25 秒后仍按住则透明化。重复调用不重复计时。
+    /// 按压开始：对局中（playing，含托管/联机）手指按下
+    /// 即透明化，不等长按阈值；同时记下按下时刻供松开时
+    /// 区分短点/按住。重复调用不重置时刻、不重复触发。
     private func beginPeekPress() {
-        guard vm.phase == .playing,
-              !peekTransparent,
-              handDrag.peekTimer == nil else { return }
-        let work = DispatchWorkItem {
-            handDrag.peekTimer = nil
-            guard vm.phase == .playing else { return }
-            withAnimation(.easeInOut(duration: 0.18)) {
-                peekTransparent = true
-            }
+        guard vm.phase == .playing else { return }
+        if handDrag.peekPressStart == nil {
+            handDrag.peekPressStart = Date()
         }
-        handDrag.peekTimer = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25,
-                                      execute: work)
+        if !peekTransparent {
+            peekTransparent = true
+        }
     }
 
-    private func cancelPeekTimer() {
-        handDrag.peekTimer?.cancel()
-        handDrag.peekTimer = nil
-    }
-
-    /// 松开：取消计时、恢复不透明；返回本次是否进过透明化
-    /// （进过则松开不触发取消选中/过牌）。
+    /// 松开：立即恢复不透明；返回本次是否按住达到约
+    /// 0.25 秒（达到则松开不触发取消选中/过牌/取消托管，
+    /// 不足则按短点处理、照常执行点按动作）。
     @discardableResult
     private func endPeekPress() -> Bool {
-        cancelPeekTimer()
-        let wasPeek = peekTransparent
-        if wasPeek {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                peekTransparent = false
-            }
+        let heldLong = handDrag.peekPressStart.map {
+            Date().timeIntervalSince($0) >= 0.25
+        } ?? false
+        handDrag.peekPressStart = nil
+        if peekTransparent {
+            peekTransparent = false
         }
-        return wasPeek
+        return heldLong
     }
 
     // MARK: - 背景与顶部
@@ -880,8 +871,9 @@ struct TableView: View {
 
     /// 手牌区（v2.0.33 托管效果，参考斗地主托管图）：
     /// 开启托管后己方手牌整体发暗变灰（降饱和+压暗，横排与
-    /// 理牌列式都生效，点数仍可辨认），手牌中央显示大字
-    /// 「取消托管」（白字橙色描边），点击大字或手牌区域任意处
+    /// 理牌列式都生效，点数仍可辨认），手牌中央显示金色
+    /// 大字「取消托管」（无底框，与无牌可管金字同样式），
+    /// 点击大字或手牌区域任意处
     /// 取消托管恢复正常亮度；底部栏按钮同步显示「托管中」。
     /// 己方出完后观看对家剩余手牌（v2.0.34 Hayden 澄清）：
     /// 己方已出完、对家还没出完且对局进行中时，底部改显
@@ -912,11 +904,11 @@ struct TableView: View {
             .contrast(vm.trustee || vm.noBeat || viewingPartnerHand ? 0.92 : 1.0)
             .animation(.easeInOut(duration: 0.3), value: vm.trustee)
             .animation(.easeInOut(duration: 0.3), value: vm.noBeat)
-            // 按住空白透明化（v2.1.4）：只手牌牌面变半透明
-            // （含理牌标签），金字/取消托管大字在 Group 外
-            // 保持醒目；松开平滑恢复。
+            // 按住空白透明化（v2.1.4，v2.1.7 去延迟）：按下
+            // 即只手牌牌面变半透明（含理牌标签），金字/取消
+            // 托管大字在 Group 外保持醒目；松开立即恢复。
             .opacity(peekTransparent ? 0.4 : 1)
-            .animation(.easeInOut(duration: 0.18), value: peekTransparent)
+            .animation(.easeOut(duration: 0.08), value: peekTransparent)
 
             if viewingPartnerHand {
                 // 对家牌金色大字（透明无卡片，投影描边醒目）
@@ -963,33 +955,30 @@ struct TableView: View {
                         SoundManager.shared.click()
                         vm.setTrustee(false)
                     })
+                // 金色大字直接叠牌面（v2.1.7 Hayden 要求去掉
+                // 深色圆角底框+橙边，即截图里的「黑边」），
+                // 样式与无牌可管金字一致；padding 只扩大
+                // 点按区域，不画任何底框。
                 Text("取消托管")
                     .font(.system(size: 36, weight: .heavy,
                                   design: .rounded))
-                    .foregroundStyle(.white)
-                    .shadow(color: Color(red: 0.85, green: 0.38,
-                                         blue: 0.05), radius: 0,
-                            x: 2, y: 2)
-                    .shadow(color: Color(red: 0.85, green: 0.38,
-                                         blue: 0.05), radius: 0,
-                            x: -2, y: 2)
-                    .shadow(color: Color(red: 0.85, green: 0.38,
-                                         blue: 0.05), radius: 0,
-                            x: 2, y: -2)
-                    .shadow(color: Color(red: 0.85, green: 0.38,
-                                         blue: 0.05), radius: 0,
-                            x: -2, y: -2)
-                    .shadow(color: .black.opacity(0.55),
-                            radius: 6, x: 0, y: 3)
+                    .foregroundStyle(Theme.goldGradient)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: 1.8, y: 1.8)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: -1.8, y: 1.8)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: 1.8, y: -1.8)
+                    .shadow(color: Color(red: 0.45, green: 0.22,
+                                         blue: 0.0), radius: 0,
+                            x: -1.8, y: -1.8)
+                    .shadow(color: .black.opacity(0.65),
+                            radius: 6, y: 3)
                     .padding(.horizontal, 26)
                     .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16)
-                            .fill(Color.black.opacity(0.28))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 16)
-                                    .stroke(Theme.gold.opacity(0.75),
-                                            lineWidth: 1.5)))
                     .contentShape(Rectangle())
                     .onTapGesture {
                         SoundManager.shared.click()
@@ -1109,8 +1098,8 @@ struct TableView: View {
                     // 只有上半部分背景空白能取消。起点在空白
                     // 且基本没移动的点按＝取消选中；从空白
                     // 滑进牌面仍整段无效不补选、不取消。
-                    let wasPeek = endPeekPress()
-                    let blankTap = !wasPeek && handDrag.slideInvalid
+                    let heldLong = endPeekPress()
+                    let blankTap = !heldLong && handDrag.slideInvalid
                         && abs(value.translation.width) < 10
                         && abs(value.translation.height) < 10
                     handDrag.visited.removeAll()
@@ -1306,8 +1295,8 @@ struct TableView: View {
                     // 空隙/列上方/两侧空白基本没移动的点按
                     // 取消选中；从空白滑进列里仍整段无效。
                     // 按住透明化松开不取消（v2.1.4）。
-                    let wasPeek = endPeekPress()
-                    if !wasPeek && handDrag.groupedInvalid
+                    let heldLong = endPeekPress()
+                    if !heldLong && handDrag.groupedInvalid
                         && abs(value.translation.width) < 10
                         && abs(value.translation.height) < 10
                         && !vm.trustee {
@@ -1806,9 +1795,10 @@ private final class HandDragTracker: ObservableObject {
     var groupedSelecting: Bool? = nil
     var groupedLastCol: Int = -1
     var groupedInvalid: Bool = false
-    // 按住空白透明化计时（v2.1.4）：放引用对象里，
-    // 计时本身不触发视图更新，只有 peekTransparent 变化才更新
-    var peekTimer: DispatchWorkItem? = nil
+    // 按住空白透明化按下时刻（v2.1.7 去延迟）：按下即
+    // 透明化，时刻只供松开时区分短点/按住；放引用对象
+    // 里不触发视图更新，只有 peekTransparent 变化才更新
+    var peekPressStart: Date? = nil
 }
 
 /// 倒计时圆环（v2.0.15 设计，v2.0.30 抽为独立视图）：
@@ -1907,7 +1897,7 @@ private struct ActionClusterView: View, Equatable {
                     ClockRingView(countdown: countdown, scaleFactor: 1)
                         .frame(width: 52, height: 52)
                         .opacity(clockOpacity)
-                        .animation(.easeInOut(duration: 0.18),
+                        .animation(.easeOut(duration: 0.08),
                                    value: clockOpacity)
                     actionButton("不出", prominent: true,
                                  enabled: passEnabled) { onPass() }
@@ -1919,7 +1909,7 @@ private struct ActionClusterView: View, Equatable {
                     ClockRingView(countdown: countdown, scaleFactor: 1)
                         .frame(width: 52, height: 52)
                         .opacity(clockOpacity)
-                        .animation(.easeInOut(duration: 0.18),
+                        .animation(.easeOut(duration: 0.08),
                                    value: clockOpacity)
                     actionButton("提示", prominent: false,
                                  enabled: hintEnabled) { onHint() }

@@ -762,6 +762,9 @@ struct Announcement {
                 Item(icon: "📱",
                      title: "修复启动动画后偶发黑屏",
                      desc: ""),
+                Item(icon: "👆",
+                     title: "按住空白透明化改为即时响应",
+                     desc: ""),
             ]),
         Announcement(
             version: "2.1.6",

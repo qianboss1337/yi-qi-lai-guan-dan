@@ -45,7 +45,10 @@ import kotlin.random.Random
 data class LogItem(val icon: String, val title: String, val desc: String = "")
 data class Announcement(val version: String, val items: List<LogItem>)
 val CHANGELOG = listOf(
-    Announcement("1.0.1", listOf(LogItem("🤖", "修复选牌被清、发牌期手牌可见、断线重连等多个问题"))),
+    Announcement("1.0.1", listOf(
+        LogItem("🤖", "修复选牌被清、发牌期手牌可见、断线重连等多个问题"),
+        LogItem("👆", "按住空白透明化改为即时响应")
+    )),
     Announcement("1.0.0", listOf(LogItem("🤖", "一起来掼蛋安卓版首发，与 iPhone 版局域网同房联机")))
 )
 

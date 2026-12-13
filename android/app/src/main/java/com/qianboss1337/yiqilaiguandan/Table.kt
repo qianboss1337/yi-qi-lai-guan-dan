@@ -18,6 +18,8 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
@@ -51,7 +53,7 @@ fun TableScreen(game: Game, lanState: LanUiState) {
         } else Box(Modifier.fillMaxSize().background(Theme.tableGradient))
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f)))
 
-        // 空白手势层：短点取消/过牌，按住>0.25s 透明化
+        // 空白手势层：按下即透明、松开恢复；短点取消/过牌
         BlankGestureLayer(game, onTransparent = { transparent = it })
 
         // 左上：状态栏 + 级牌框 + 播报
@@ -161,12 +163,19 @@ fun TableScreen(game: Game, lanState: LanUiState) {
         // 手牌
         HandArea(game, w, h, u, handAlpha)
         if (goldText != null) {
+            // 只留金色大字叠牌面，不带底框：clickable 关 indication
+            // （默认水波纹/焦点框即托管时那圈深色圆角橙边框），
+            // 阴影改字形阴影而非 Text 矩形 shadow，与无牌可管一致
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = (58 * u).dp)
-                .clickable(enabled = game.trustee && !watchPartner) { game.toggleTrustee(false) },
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    enabled = game.trustee && !watchPartner
+                ) { game.toggleTrustee(false) },
                 contentAlignment = Alignment.Center) {
                 Text(goldText, color = Theme.goldLight, fontSize = 30.sp, fontWeight = FontWeight.Black,
                     textAlign = TextAlign.Center, lineHeight = 38.sp,
-                    modifier = Modifier.shadow(6.dp, RoundedCornerShape(8.dp), ambientColor = Color.Black, spotColor = Color.Black))
+                    style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 3f), 8f)))
             }
         }
         if (game.noBeat && !game.trustee) {
@@ -201,35 +210,30 @@ fun BlankGestureLayer(game: Game, onTransparent: (Boolean) -> Unit) {
                 val down = downEvent.changes.firstOrNull { it.changedToDown() } ?: continue
                 if (down.isConsumed) continue // 点在手牌/按钮上，不是空白
                 down.consume()
+                // 按下即透明（无长按延迟），松开/取消恢复
+                onTransparent(true)
                 val downId = down.id
                 val downTime = System.currentTimeMillis()
-                var moved = 0f; var longPressed = false; var up = false; var cancelled = false
-                while (!up) {
-                    // 静止按住时没有新事件，用超时触发透明化
-                    val ev = withTimeoutOrNull(if (longPressed) 1000L else 260L) {
-                        awaitPointerEvent()
+                var moved = 0f; var up = false; var cancelled = false
+                try {
+                    while (!up) {
+                        val ev = awaitPointerEvent()
+                        val ch = ev.changes.firstOrNull { it.id == downId }
+                        if (ch == null) { cancelled = true; break }
+                        if (ch.isConsumed) { cancelled = true; break }
+                        ch.consume()
+                        moved += ch.positionChange().getDistance()
+                        if (!ch.pressed) up = true
                     }
-                    if (ev == null) {
-                        if (!longPressed && moved < 40f &&
-                            System.currentTimeMillis() - downTime > 250
-                        ) {
-                            longPressed = true; onTransparent(true)
-                        }
-                        continue
-                    }
-                    val ch = ev.changes.firstOrNull { it.id == downId } ?: break
-                    if (ch.isConsumed) { cancelled = true; break }
-                    ch.consume()
-                    moved += ch.positionChange().getDistance()
-                    if (!longPressed && moved < 40f &&
-                        System.currentTimeMillis() - downTime > 250
-                    ) {
-                        longPressed = true; onTransparent(true)
-                    }
-                    if (!ch.pressed) up = true
+                } finally {
+                    // 松开、取消或手势层重启都恢复，避免透明卡住
+                    onTransparent(false)
                 }
-                if (longPressed) onTransparent(false)
-                else if (!cancelled && moved < 24f) {
+                // 短点（≤250ms 且几乎没移动）才取消选中/过牌，
+                // 按住看牌后松开不误触发，与改即时透明前一致
+                if (!cancelled && moved < 24f &&
+                    System.currentTimeMillis() - downTime <= 250
+                ) {
                     if (game.noBeat && !game.trustee) game.noBeatPassNow()
                     else if (game.selected.isNotEmpty()) game.clearSelection()
                 }
