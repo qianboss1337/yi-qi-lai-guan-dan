@@ -1134,7 +1134,7 @@
           <button class="minor-btn" id="btnHomeSettings">设置</button>
         </div>
       </div>
-      <div class="home-version" aria-label="游戏版本 v1.3.8">v1.3.8</div>
+      <div class="home-version" aria-label="游戏版本 v1.3.9">v1.3.9</div>
     </div>
 
     <!-- orientation veil: opaque teal cover raised by JS for the whole
@@ -1208,9 +1208,9 @@
         <section class="rule-sec">
           <div class="sec-head"><span class="sec-ico">↻</span><h3>出牌顺序与计时</h3></div>
           <ul>
-            <li><b>顺时针</b>轮转：你 → 左家 → 对家 → 右家，依次出牌；已经出完牌的人自动跳过。</li>
+            <li><b>逆时针</b>轮转：你 → 右家（下家）→ 对家 → 左家（上家），依次出牌；已经出完牌的人自动跳过。</li>
             <li><b>首出</b>：第一局由拿到<b>红桃 3</b> 的人先出；之后每局由进贡的人先出（见「进贡与还贡」）。</li>
-            <li><b>接风</b>：有人出完牌且最后一手没人管上时，由他顺时针的下一位继续领出；下一位正好是对家时，就是对家<b>接风</b>。</li>
+            <li><b>接风</b>：有人出完牌且最后一手没人管上时，由他逆时针的下一位继续领出；下一位正好是对家时，就是对家<b>接风</b>。</li>
             <li><b>计时</b>：每回合 <b>15 秒</b>，闹钟归零时，要跟牌自动「不出」，轮到领出则由系统代打最小的一手牌。</li>
           </ul>
         </section>
@@ -1692,7 +1692,7 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
       S.roundNo++;
       S.hands = [[],[],[],[]];
       var deck = shuffle(makeDeck());
-      for (var i=0;i<deck.length;i++) S.hands[i%4].push(deck[i]);
+      for (var i=0;i<deck.length;i++) S.hands[[0,3,2,1][i%4]].push(deck[i]); // 逆时针发牌：你→右家→对家→左家
       S.hands.forEach(function(h){ sortHand(h); });
       S.finished = [];                 // seat order of finishing
       S.finishedSet = {};
@@ -1728,7 +1728,7 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
        1) ~1.8s dealing — blue patterned backs FLASH in batches in front of
           the three other seats (left: a horizontal row, top: a vertical
           column under 阿哲, right: a horizontal row), each batch visible
-          ~0.25s before the next replaces it, cycling left→top→right twice;
+          ~0.25s before the next replaces it, cycling right→top→left twice;
           at the same time your own cards fly face-up from the upper centre
           of the table, several in the air at once, landing left→right in
           size order (大王→小王→级牌→A→K…) as one overlapping flat row along
@@ -1773,7 +1773,7 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
         { cls:'batch v', x:W * 0.5,   y:H * 0.235, n:5 },
         { cls:'batch h', x:W * 0.775, y:H * 0.40, n:7 }
       ];
-      [0,1,2,0,1,2].forEach(function(bi, fi){
+      [2,1,0,2,1,0].forEach(function(bi, fi){
         dealLater(function(){
           if (!alive()) return;
           var def = batchDefs[bi];
@@ -1925,7 +1925,7 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
       });
       S.tributeEvents = events;
       // 进贡者先出： the (last) tribute giver leads the round; from them
-      // the turn rotates clockwise like every other trick (nextAlive).
+      // the turn rotates counter-clockwise like every other trick (nextAlive).
       var leader = leaders.length ? leaders[leaders.length-1] : f[0];
       return { leader: leader, note: notes.join('；') + '。' };
     }
@@ -2208,21 +2208,21 @@ var VOICE_DATA=[{"buchu":["SUQzBAAAAAAAQ1RYWFgAAAAWAAADY29tbWVudABBSSBHZW5lcmF0Z
       m.textContent = t; m.className = 'msg' + (err ? ' err' : '');
     }
     function aliveSeats(){ return [0,1,2,3].filter(function(s){ return !S.finishedSet[s]; }); }
-    /* Play runs CLOCKWISE around the table: 0 你（下方） → 1 左家（画面左侧）
-       → 2 对家（上方） → 3 右家（画面右侧） → back to 0. Seats are numbered
-       in exactly that clockwise order, so the next seat clockwise is
-       always +1 (mod 4). Every order-dependent path goes through
-       nextAlive(): the normal turn rotation in advance(), the next
-       player after a trick stands (头游打出的最后一手没人管时，由他顺时针
-       的下一家或本人继续领出）, 接风 (when that clockwise-next alive seat
-       is the finisher's partner), and the first lead after 进贡/还贡 —
-       the tribute giver leads and play then proceeds clockwise from
-       them. The partner is (seat+2)%4 under either direction and is
-       unchanged. */
-    function nextClockwise(seat){ return (seat+1)%4; }
+    /* Play runs COUNTER-CLOCKWISE （正规掼蛋逆时针）: 0 你（下方） → 3 右家
+       （下家，画面右侧） → 2 对家（上方） → 1 左家（上家，画面左侧） →
+       back to 0. Seat numbers stay as laid out on screen, so the next
+       seat counter-clockwise is always -1 (mod 4). Every order-dependent
+       path goes through nextAlive(): the normal turn rotation in
+       advance(), the next player after a trick stands （头游打出的最后一手
+       没人管时，由他逆时针的下一家或本人继续领出）, 接风 (when that
+       counter-clockwise-next alive seat is the finisher's partner), and
+       the first lead after 进贡/还贡 — the tribute giver leads and play
+       then proceeds counter-clockwise from them. The partner is
+       (seat+2)%4 under either direction and is unchanged. */
+    function nextCounterClockwise(seat){ return (seat+3)%4; }
     function nextAlive(seat){
       var n = seat;
-      do { n = nextClockwise(n); } while (S.finishedSet[n]);
+      do { n = nextCounterClockwise(n); } while (S.finishedSet[n]);
       return n;
     }
 
