@@ -24,6 +24,13 @@ struct TableView: View {
     // 炸弹震屏偏移（v2.0.15 牌型特效，Core Animation 层在 ComboFxView）
     @State private var shakeOffset: CGFloat = 0
 
+    // 按住空白透明化（v2.1.4 Hayden 按参考视频要求）：
+    // 对局中按住牌桌空白处超过约 0.25 秒，己方手牌（横排/
+    // 理牌列式/对家牌）与倒计时圆环变半透明，透看牌桌与
+    // 打出的牌；松开恢复。短点仍是取消选中/无牌可管过牌，
+    // 按住松开不触发取消/过牌；操作按钮保持正常不透明。
+    @State private var peekTransparent = false
+
     private var scaleFactor: CGFloat { CGFloat(settings.scale) / 100.0 }
 
     var body: some View {
@@ -57,10 +64,10 @@ struct TableView: View {
 
             ZStack {
                 background
-                    .onTapGesture {
+                    .gesture(blankPressGesture {
                         if vm.noBeat { vm.noBeatPassNow() }
                         else { vm.clearSelection() }
-                    }
+                    })
 
                 // 顶部：比分框在 FPS 下方，右上角按钮排贴安全区右缘。
                 // v2.0.33 Hayden 再次强调继续往左移：级牌框与
@@ -122,7 +129,11 @@ struct TableView: View {
                 // AI 回合倒计时贴 AI 头像旁（v2.0.30）；己方
                 // 倒计时在固定居中的操作组内，己方回合才显示。
                 if vm.phase == .playing && vm.currentSeat != 0 {
-                    clockView.position(clockPosition(w: w, h: h, handTop: handTop))
+                    clockView
+                        .opacity(peekTransparent ? 0.4 : 1)
+                        .animation(.easeInOut(duration: 0.18),
+                                   value: peekTransparent)
+                        .position(clockPosition(w: w, h: h, handTop: handTop))
                         .zIndex(65)
                 }
 
@@ -180,6 +191,7 @@ struct TableView: View {
                         passEnabled: canPass,
                         playEnabled: showAction && vm.canPlaySelected,
                         noBeatOnly: vm.noBeat,
+                        clockOpacity: peekTransparent ? 0.4 : 1,
                         onHint: { vm.hint() },
                         onPass: { vm.pass() },
                         onPlay: { vm.playSelected() })
@@ -201,7 +213,9 @@ struct TableView: View {
                             .contentShape(Rectangle())
                             .frame(width: w, height: h)
                             .position(x: w / 2, y: h / 2)
-                            .onTapGesture { vm.noBeatPassNow() }
+                            .gesture(blankPressGesture {
+                                vm.noBeatPassNow()
+                            })
                             .zIndex(58)
                     }
                 }
@@ -293,7 +307,10 @@ struct TableView: View {
             }
         }
         .onAppear { scheduleExtras() }
+        .onDisappear { endPeekPress() }
         .onChange(of: vm.phase) { _, newPhase in
+            // 离开对局（结算/发牌/回首页）透明化不残留（v2.1.4）
+            if newPhase != .playing { endPeekPress() }
             if newPhase == .dealing {
                 // 已建好的手牌/操作区不要每局拆掉重建（v2.0.14）：
                 // 重建 27 张带阴影牌面压在发牌中段，是帧率低点
@@ -319,6 +336,70 @@ struct TableView: View {
                 extrasReady = true
             }
         }
+    }
+
+    // MARK: - 按住空白透明化（v2.1.4）
+
+    /// 空白区域按压手势：短点执行 onTap（取消选中/无牌可管
+    /// 过牌/取消托管，与原来一致）；按住超过约 0.25 秒进入
+    /// 透明化（手牌+倒计时半透明），松开恢复且不执行 onTap。
+    /// 按住前明显移动（>12pt）取消透明化计时、也不算点按，
+    /// 与滑动选牌不冲突（选牌手势起点在牌面，不走这里）。
+    private func blankPressGesture(
+        onTap: @escaping () -> Void) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if abs(value.translation.width) > 12
+                    || abs(value.translation.height) > 12 {
+                    cancelPeekTimer()
+                } else {
+                    beginPeekPress()
+                }
+            }
+            .onEnded { value in
+                let wasPeek = endPeekPress()
+                guard !wasPeek,
+                      abs(value.translation.width) < 10,
+                      abs(value.translation.height) < 10 else { return }
+                onTap()
+            }
+    }
+
+    /// 按压开始：对局中（playing，含托管/联机）才计时，
+    /// 0.25 秒后仍按住则透明化。重复调用不重复计时。
+    private func beginPeekPress() {
+        guard vm.phase == .playing,
+              !peekTransparent,
+              handDrag.peekTimer == nil else { return }
+        let work = DispatchWorkItem {
+            handDrag.peekTimer = nil
+            guard vm.phase == .playing else { return }
+            withAnimation(.easeInOut(duration: 0.18)) {
+                peekTransparent = true
+            }
+        }
+        handDrag.peekTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25,
+                                      execute: work)
+    }
+
+    private func cancelPeekTimer() {
+        handDrag.peekTimer?.cancel()
+        handDrag.peekTimer = nil
+    }
+
+    /// 松开：取消计时、恢复不透明；返回本次是否进过透明化
+    /// （进过则松开不触发取消选中/过牌）。
+    @discardableResult
+    private func endPeekPress() -> Bool {
+        cancelPeekTimer()
+        let wasPeek = peekTransparent
+        if wasPeek {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                peekTransparent = false
+            }
+        }
+        return wasPeek
     }
 
     // MARK: - 背景与顶部
@@ -715,10 +796,11 @@ struct TableView: View {
         // 底栏空白点击取消选中（v2.0.36 Hayden 反馈点空白
         // 只有上半部分有效）：以前空手势吞掉点击，底栏
         // 空白点按什么都不发生；按钮本身在上层不受影响。
-        .onTapGesture {
+        // 按住底栏空白同样进透明化（v2.1.4），松开不取消。
+        .gesture(blankPressGesture {
             if vm.noBeat { vm.noBeatPassNow() }
             else { vm.clearSelection() }
-        }
+        })
     }
 
     /// 底部栏（v2.0.31 按参考图）：左下己方头像，花色图标
@@ -830,6 +912,11 @@ struct TableView: View {
             .contrast(vm.trustee || vm.noBeat || viewingPartnerHand ? 0.92 : 1.0)
             .animation(.easeInOut(duration: 0.3), value: vm.trustee)
             .animation(.easeInOut(duration: 0.3), value: vm.noBeat)
+            // 按住空白透明化（v2.1.4）：只手牌牌面变半透明
+            // （含理牌标签），金字/取消托管大字在 Group 外
+            // 保持醒目；松开平滑恢复。
+            .opacity(peekTransparent ? 0.4 : 1)
+            .animation(.easeInOut(duration: 0.18), value: peekTransparent)
 
             if viewingPartnerHand {
                 // 对家牌金色大字（透明无卡片，投影描边醒目）
@@ -871,10 +958,11 @@ struct TableView: View {
                 // 手牌手势本就禁用，点任意处取消托管
                 Color.black.opacity(0.16)
                     .contentShape(Rectangle())
-                    .onTapGesture {
+                    // 短点取消托管；按住透明化松开不取消（v2.1.4）
+                    .gesture(blankPressGesture {
                         SoundManager.shared.click()
                         vm.setTrustee(false)
-                    }
+                    })
                 Text("取消托管")
                     .font(.system(size: 36, weight: .heavy,
                                   design: .rounded))
@@ -976,6 +1064,7 @@ struct TableView: View {
                           x <= startX + CGFloat(n - 1) * step + cardW + 2 else {
                         if handDrag.slideSelecting == nil {
                             handDrag.slideInvalid = true
+                            beginPeekPress()
                         }
                         return
                     }
@@ -987,6 +1076,7 @@ struct TableView: View {
                           value.location.y <= handH - 3 else {
                         if handDrag.slideSelecting == nil {
                             handDrag.slideInvalid = true
+                            beginPeekPress()
                         }
                         return
                     }
@@ -1019,7 +1109,8 @@ struct TableView: View {
                     // 只有上半部分背景空白能取消。起点在空白
                     // 且基本没移动的点按＝取消选中；从空白
                     // 滑进牌面仍整段无效不补选、不取消。
-                    let blankTap = handDrag.slideInvalid
+                    let wasPeek = endPeekPress()
+                    let blankTap = !wasPeek && handDrag.slideInvalid
                         && abs(value.translation.width) < 10
                         && abs(value.translation.height) < 10
                     handDrag.visited.removeAll()
@@ -1153,6 +1244,7 @@ struct TableView: View {
                     guard col >= 0 else {
                         if isFirstEvent {
                             handDrag.groupedInvalid = true
+                            beginPeekPress()
                         }
                         return
                     }
@@ -1164,6 +1256,7 @@ struct TableView: View {
                           value.location.y <= bottomY + 3 else {
                         if isFirstEvent {
                             handDrag.groupedInvalid = true
+                            beginPeekPress()
                         }
                         return
                     }
@@ -1212,7 +1305,9 @@ struct TableView: View {
                     // 点理牌区空白取消选中（v2.0.36）：列间
                     // 空隙/列上方/两侧空白基本没移动的点按
                     // 取消选中；从空白滑进列里仍整段无效。
-                    if handDrag.groupedInvalid
+                    // 按住透明化松开不取消（v2.1.4）。
+                    let wasPeek = endPeekPress()
+                    if !wasPeek && handDrag.groupedInvalid
                         && abs(value.translation.width) < 10
                         && abs(value.translation.height) < 10
                         && !vm.trustee {
@@ -1711,6 +1806,9 @@ private final class HandDragTracker: ObservableObject {
     var groupedSelecting: Bool? = nil
     var groupedLastCol: Int = -1
     var groupedInvalid: Bool = false
+    // 按住空白透明化计时（v2.1.4）：放引用对象里，
+    // 计时本身不触发视图更新，只有 peekTransparent 变化才更新
+    var peekTimer: DispatchWorkItem? = nil
 }
 
 /// 倒计时圆环（v2.0.15 设计，v2.0.30 抽为独立视图）：
@@ -1784,6 +1882,7 @@ private struct ActionClusterView: View, Equatable {
             && lhs.passEnabled == rhs.passEnabled
             && lhs.playEnabled == rhs.playEnabled
             && lhs.noBeatOnly == rhs.noBeatOnly
+            && lhs.clockOpacity == rhs.clockOpacity
     }
 
     var pos: CGPoint
@@ -1793,6 +1892,8 @@ private struct ActionClusterView: View, Equatable {
     var passEnabled: Bool
     var playEnabled: Bool
     var noBeatOnly: Bool = false
+    // 按住空白透明化（v2.1.4）：只倒计时圆环半透明，按钮正常
+    var clockOpacity: Double = 1
     var onHint: () -> Void
     var onPass: () -> Void
     var onPlay: () -> Void
@@ -1805,6 +1906,9 @@ private struct ActionClusterView: View, Equatable {
                 HStack(spacing: 12) {
                     ClockRingView(countdown: countdown, scaleFactor: 1)
                         .frame(width: 52, height: 52)
+                        .opacity(clockOpacity)
+                        .animation(.easeInOut(duration: 0.18),
+                                   value: clockOpacity)
                     actionButton("不出", prominent: true,
                                  enabled: passEnabled) { onPass() }
                 }
@@ -1814,6 +1918,9 @@ private struct ActionClusterView: View, Equatable {
                                  enabled: passEnabled) { onPass() }
                     ClockRingView(countdown: countdown, scaleFactor: 1)
                         .frame(width: 52, height: 52)
+                        .opacity(clockOpacity)
+                        .animation(.easeInOut(duration: 0.18),
+                                   value: clockOpacity)
                     actionButton("提示", prominent: false,
                                  enabled: hintEnabled) { onHint() }
                     actionButton("出牌", prominent: true,

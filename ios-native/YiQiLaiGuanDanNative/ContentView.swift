@@ -1,5 +1,8 @@
 import SwiftUI
 import QuartzCore
+import UIKit
+import Network
+import CoreTelephony
 
 /// 根视图：旋转提示（首次竖屏显示，见过横屏即永久退休）→ 首页/牌桌，
 /// 规则与设置以覆盖层弹出；左上角可选帧率显示。
@@ -12,6 +15,11 @@ struct ContentView: View {
     @State private var showLaunch = true
     @State private var showRules = false
     @State private var showSettings = false
+    // 更新公告（v2.1.4）：首次进入首页横屏页弹出，
+    // 同一版本只弹一次（记住已看版本），新版本再弹
+    @AppStorage("announcement.seenVersion")
+    private var seenAnnouncementVersion = ""
+    @State private var showAnnouncement = false
 
     init(vm: GameViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -37,12 +45,25 @@ struct ContentView: View {
                               onSettings: { showSettings = true })
                 }
 
-                if settings.fps {
-                    // 独立子视图持有帧率计：每 1 秒的 FPS 更新
-                    // 只重排这个小标签，不触发整桌重排（防发牌掉帧）
-                    FPSLabelView()
-                        .allowsHitTesting(false)
+                // 左上角自定义状态栏（v2.1.4 Hayden 按参考图
+                // 要求）：系统状态栏已隐藏，牌桌/首页左上角
+                // 显示时间+网络+电量。位置在级牌框/播报栏
+                // （中心 y≈62、顶边约 36）上方，不重叠；
+                // 帧率标签排在状态栏右侧同一行。
+                // 独立子视图持有各自状态，更新不波及牌桌。
+                VStack {
+                    HStack(spacing: 8) {
+                        StatusBarView()
+                        if settings.fps {
+                            FPSLabelView()
+                        }
+                        Spacer()
+                    }
+                    .padding(.leading, 12)
+                    .padding(.top, 6)
+                    Spacer()
                 }
+                .allowsHitTesting(false)
 
                 if showRules {
                     RulesView(onClose: { showRules = false })
@@ -58,6 +79,20 @@ struct ContentView: View {
                     LanLobbyView(vm: vm)
                         .transition(.opacity)
                         .zIndex(15)
+                }
+
+                if showAnnouncement {
+                    AnnouncementView(
+                        announcement: Announcement.current,
+                        size: geo.size) {
+                        seenAnnouncementVersion =
+                            Announcement.current.version
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            showAnnouncement = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(18)
                 }
 
                 // 旋转提示在启动动画播完后才出现（动画期间锁竖屏）
@@ -90,6 +125,7 @@ struct ContentView: View {
                     seenLandscape = true
                     AppDelegate.lockLandscape()
                 }
+                maybeShowAnnouncement(landscape: landscape)
             }
             .onChange(of: landscape) { _, isLandscape in
                 AppDelegate.paintWindowBackgrounds()
@@ -101,11 +137,38 @@ struct ContentView: View {
                     // 旋转提示随之永久退休，不再触发
                     AppDelegate.lockLandscape()
                 }
+                maybeShowAnnouncement(landscape: isLandscape)
+            }
+            .onChange(of: showLaunch) { _, launching in
+                if !launching {
+                    maybeShowAnnouncement(landscape: landscape)
+                }
+            }
+            .onChange(of: vm.screen) { _, _ in
+                maybeShowAnnouncement(landscape: landscape)
             }
         }
         // 内容层尊重安全区（横屏灵动岛/Home 指示条不遮挡），
         // 只有各页背景层 ignoresSafeArea 铺满全屏。
         .statusBarHidden(true)
+    }
+
+    /// 更新公告触发（v2.1.4）：启动动画播完、横屏、停在
+    /// 首页且本版本没看过时，稍等首页稳定后弹出；规则/
+    /// 设置/联机大厅开着时不抢弹（关掉回首页再检查）。
+    private func maybeShowAnnouncement(landscape: Bool) {
+        guard !showLaunch, landscape, vm.screen == .home,
+              !showAnnouncement, !showRules, !showSettings,
+              !lan.showLobby,
+              seenAnnouncementVersion != Announcement.current.version
+        else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard !showLaunch, vm.screen == .home,
+                  !showRules, !showSettings, !lan.showLobby,
+                  seenAnnouncementVersion
+                    != Announcement.current.version else { return }
+            showAnnouncement = true
+        }
     }
 }
 
@@ -151,22 +214,209 @@ private struct FPSLabelView: View {
     @ObservedObject private var meter = FPSMeter.shared
 
     var body: some View {
-        VStack {
-            HStack {
-                Text("\(meter.fps) FPS")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(Theme.goldLight)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.black.opacity(0.45), in: Capsule())
-                    .padding(.leading, 12)
-                    .padding(.top, 6)
-                Spacer()
+        Text("\(meter.fps) FPS")
+            .font(.system(size: 12, weight: .bold, design: .monospaced))
+            .foregroundStyle(Theme.goldLight)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(Color.black.opacity(0.45), in: Capsule())
+            .onAppear { meter.setEnabled(true) }
+            .onDisappear { meter.setEnabled(false) }
+    }
+}
+
+/// 左上角自定义状态栏（v2.1.4）：时间 HH:mm（每分钟更新）、
+/// 网络类型（WiFi/5G/4G/3G/2G/无网络，NWPathMonitor 判断
+/// 接口、蜂窝制式读 CoreTelephony 真实值；信号格数 iOS
+/// 不开放真实值，只用满格图标示意不造假格数）、电池电量
+/// 百分比+图标（UIDevice batteryLevel，充电显示闪电）。
+/// 小字半透明底胶囊，不拦截触摸；独立模型低频更新，
+/// 不触发牌桌重排。
+private struct StatusBarView: View {
+    @StateObject private var model = StatusBarModel()
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Text(model.timeText)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .monospacedDigit()
+            HStack(spacing: 3) {
+                Image(systemName: model.networkIcon)
+                    .font(.system(size: 11, weight: .bold))
+                Text(model.networkText)
+                    .font(.system(size: 11.5, weight: .bold,
+                                  design: .rounded))
             }
-            Spacer()
+            HStack(spacing: 3) {
+                if let percent = model.batteryPercent {
+                    Text("\(percent)%")
+                        .font(.system(size: 11.5, weight: .bold,
+                                      design: .rounded))
+                        .monospacedDigit()
+                }
+                batteryIcon
+            }
         }
-        .onAppear { meter.setEnabled(true) }
-        .onDisappear { meter.setEnabled(false) }
+        .foregroundStyle(Theme.cream.opacity(0.95))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(Color.black.opacity(0.45), in: Capsule())
+        .overlay(Capsule().strokeBorder(
+            Theme.gold.opacity(0.35), lineWidth: 1))
+        .onAppear { model.start() }
+        .onDisappear { model.stop() }
+    }
+
+    /// 自绘电池图标：外框+按电量填充+正极小凸起，
+    /// 充电时叠闪电；电量未知（模拟器）只显示外框。
+    private var batteryIcon: some View {
+        let level = model.batteryPercent.map { Double($0) / 100 } ?? 0
+        let low = (model.batteryPercent ?? 100) <= 20
+            && !model.charging
+        return HStack(spacing: 1) {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 3.5)
+                    .strokeBorder(Theme.cream.opacity(0.8),
+                                  lineWidth: 1)
+                    .frame(width: 24, height: 12)
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(low ? Color.red
+                              : Color(red: 0.35, green: 0.85,
+                                      blue: 0.45))
+                    .frame(width: max(0, 20 * level), height: 8)
+                    .padding(.leading, 2)
+                if model.charging {
+                    Image(systemName: "bolt.fill")
+                        .font(.system(size: 8, weight: .black))
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6),
+                                radius: 1)
+                        .frame(width: 24)
+                }
+            }
+            RoundedRectangle(cornerRadius: 1)
+                .fill(Theme.cream.opacity(0.8))
+                .frame(width: 2, height: 5)
+        }
+    }
+}
+
+private final class StatusBarModel: ObservableObject {
+    @Published var timeText = "--:--"
+    @Published var batteryPercent: Int? = nil
+    @Published var charging = false
+    @Published var networkText = "…"
+    @Published var networkIcon = "wifi"
+
+    private var timer: Timer?
+    private var monitor: NWPathMonitor?
+    private var observers: [NSObjectProtocol] = []
+    private let telephony = CTTelephonyNetworkInfo()
+
+    func start() {
+        guard timer == nil else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        refreshTime()
+        refreshBattery()
+        // 10 秒检查一次，分钟变化才发布（显示每分钟更新）
+        timer = Timer.scheduledTimer(withTimeInterval: 10,
+                                     repeats: true) { [weak self] _ in
+            self?.refreshTime()
+            self?.refreshBattery()
+        }
+        let center = NotificationCenter.default
+        for name in [UIDevice.batteryLevelDidChangeNotification,
+                     UIDevice.batteryStateDidChangeNotification] {
+            observers.append(center.addObserver(
+                forName: name, object: nil, queue: .main
+            ) { [weak self] _ in self?.refreshBattery() })
+        }
+        let pathMonitor = NWPathMonitor()
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            DispatchQueue.main.async { self?.refreshNetwork(path) }
+        }
+        pathMonitor.start(queue: DispatchQueue(
+            label: "statusbar.network"))
+        monitor = pathMonitor
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        monitor?.cancel()
+        monitor = nil
+        observers.forEach {
+            NotificationCenter.default.removeObserver($0)
+        }
+        observers = []
+    }
+
+    private func refreshTime() {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        let text = formatter.string(from: Date())
+        if text != timeText { timeText = text }
+    }
+
+    private func refreshBattery() {
+        let level = UIDevice.current.batteryLevel
+        let percent = level >= 0
+            ? min(100, max(0, Int((level * 100).rounded()))) : nil
+        if percent != batteryPercent { batteryPercent = percent }
+        let state = UIDevice.current.batteryState
+        let isCharging = state == .charging || state == .full
+        if isCharging != charging { charging = isCharging }
+    }
+
+    private func refreshNetwork(_ path: NWPath) {
+        let text: String
+        let icon: String
+        if path.status != .satisfied {
+            text = "无网络"
+            icon = "wifi.slash"
+        } else if path.usesInterfaceType(.wifi) {
+            text = "WiFi"
+            icon = "wifi"
+        } else if path.usesInterfaceType(.wiredEthernet) {
+            text = "有线"
+            icon = "cable.connector"
+        } else if path.usesInterfaceType(.cellular) {
+            text = cellularGeneration()
+            icon = "cellularbars"
+        } else {
+            text = "已连接"
+            icon = "antenna.radiowaves.left.and.right"
+        }
+        if text != networkText { networkText = text }
+        if icon != networkIcon { networkIcon = icon }
+    }
+
+    /// 蜂窝制式真实值（CoreTelephony）：NR=5G、LTE=4G 等；
+    /// 读不到时只显示「蜂窝」，不造假。
+    private func cellularGeneration() -> String {
+        let tech = telephony.serviceCurrentRadioAccessTechnology?
+            .values.first ?? ""
+        switch tech {
+        case CTRadioAccessTechnologyNR,
+             CTRadioAccessTechnologyNRNSA:
+            return "5G"
+        case CTRadioAccessTechnologyLTE:
+            return "4G"
+        case CTRadioAccessTechnologyWCDMA,
+             CTRadioAccessTechnologyHSDPA,
+             CTRadioAccessTechnologyHSUPA,
+             CTRadioAccessTechnologyCDMAEVDORev0,
+             CTRadioAccessTechnologyCDMAEVDORevA,
+             CTRadioAccessTechnologyCDMAEVDORevB,
+             CTRadioAccessTechnologyeHRPD:
+            return "3G"
+        case CTRadioAccessTechnologyGPRS,
+             CTRadioAccessTechnologyEdge,
+             CTRadioAccessTechnologyCDMA1x:
+            return "2G"
+        default:
+            return "蜂窝"
+        }
     }
 }
 
@@ -294,6 +544,7 @@ struct RulesView: View {
                             ])
                             section("操作小贴士", icon: "hand.tap.fill", lines: [
                                 "滑动手牌可连续选牌，点按切换，点空白处取消选择。",
+                                "按住牌桌空白处不放，手牌和倒计时变半透明方便看牌桌，松开恢复。",
                                 "花色按钮一键选取该花色的同花顺；「理牌」按牌型分组显示。",
                                 "出牌操作组固定居中、己方回合才显示，大小在设置里调整；每回合 15 秒，超时自动处理。",
                                 "托管后由 AI 代打，点中央「取消托管」大字或右下「托管中」按钮随时接管。"
@@ -396,6 +647,304 @@ struct RulesView: View {
         SoundManager.shared.haptic()
         withAnimation(.easeInOut(duration: 0.22)) {
             onClose()
+        }
+    }
+}
+
+// MARK: - 更新公告（v2.1.4）
+
+/// 更新公告内容（易维护条目列表）：今后升版只改这里的
+/// version 与 items，公告会因版本变化在首次进入首页
+/// 横屏页重新弹出一次。文案待 Hayden 确认后定稿替换。
+struct Announcement {
+    struct Item {
+        var icon: String
+        var title: String
+        var desc: String
+    }
+    var version: String
+    var items: [Item]
+
+    static let current = Announcement(
+        version: "2.1.4",
+        items: [
+            Item(icon: "hand.tap.fill",
+                 title: "按住空白看牌桌",
+                 desc: "按住牌桌空白处不放，手牌和倒计时变半透明，松开恢复"),
+            Item(icon: "clock.fill",
+                 title: "左上角状态栏",
+                 desc: "时间、网络和电量一目了然"),
+            Item(icon: "arrow.counterclockwise",
+                 title: "逆时针出牌",
+                 desc: "正规掼蛋顺序，下家在右手边"),
+            Item(icon: "wifi",
+                 title: "局域网联机",
+                 desc: "同一 WiFi 建房加入，AI 补位，含联机自测"),
+            Item(icon: "arrow.clockwise",
+                 title: "快速一局再来一局",
+                 desc: "结算页一键重新发牌开新局"),
+        ])
+}
+
+/// 精美更新公告弹窗（v2.1.4 Hayden 要求精美无比）：
+/// 深蓝渐变 + 双层金边 + 四角菱形饰 + 顶部金色光晕与
+/// 漂浮金色粒子，大小王原图小牌左右点缀倾斜，金色
+/// 标题配装饰线与版本号胶囊，条目图标金圈 + 分行排版
+/// 逐条浮现，弹性入场，「知道了」金色突出按钮带呼吸光。
+private struct AnnouncementView: View {
+    var announcement: Announcement
+    var size: CGSize
+    var onClose: () -> Void
+
+    @State private var appeared = false
+    @State private var glowPulse = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.62)
+                .ignoresSafeArea()
+            goldParticles
+                .allowsHitTesting(false)
+            card
+                .frame(width: min(660, size.width - 56))
+                .frame(maxHeight: size.height - 32)
+                .scaleEffect(appeared ? 1 : 0.82)
+                .offset(y: appeared ? 0 : 28)
+                .opacity(appeared ? 1 : 0)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.55,
+                                  dampingFraction: 0.72)) {
+                appeared = true
+            }
+            withAnimation(.easeInOut(duration: 1.6)
+                            .repeatForever(autoreverses: true)) {
+                glowPulse = true
+            }
+        }
+    }
+
+    private var card: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    ForEach(Array(announcement.items.enumerated()),
+                            id: \.offset) { index, item in
+                        itemRow(item)
+                            .opacity(appeared ? 1 : 0)
+                            .offset(x: appeared ? 0 : -18)
+                            .animation(
+                                .spring(response: 0.5,
+                                        dampingFraction: 0.8)
+                                .delay(0.15 + Double(index) * 0.09),
+                                value: appeared)
+                        if index < announcement.items.count - 1 {
+                            LinearGradient(
+                                colors: [Theme.gold.opacity(0),
+                                         Theme.gold.opacity(0.4),
+                                         Theme.gold.opacity(0)],
+                                startPoint: .leading,
+                                endPoint: .trailing)
+                                .frame(height: 1)
+                                .padding(.horizontal, 26)
+                        }
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            footer
+        }
+        .background(
+            ZStack {
+                LinearGradient(
+                    colors: [Theme.navyLight, Theme.navy,
+                             Theme.navyDeep],
+                    startPoint: .top, endPoint: .bottom)
+                // 顶部金色光晕
+                Ellipse()
+                    .fill(RadialGradient(
+                        colors: [Theme.gold.opacity(
+                                    glowPulse ? 0.34 : 0.22),
+                                 Color.clear],
+                        center: .center, startRadius: 6,
+                        endRadius: 300))
+                    .frame(height: 240)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .offset(y: -90)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26)))
+        // 双层金边：外层粗金渐变、内层细金线
+        .overlay(RoundedRectangle(cornerRadius: 26)
+            .strokeBorder(Theme.goldBorder, lineWidth: 2.4))
+        .overlay(RoundedRectangle(cornerRadius: 20)
+            .strokeBorder(Theme.gold.opacity(0.45), lineWidth: 1)
+            .padding(6))
+        .overlay(cornerOrnaments)
+        .shadow(color: Theme.gold.opacity(glowPulse ? 0.45 : 0.3),
+                radius: glowPulse ? 30 : 20, y: 8)
+        .shadow(color: .black.opacity(0.65), radius: 26, y: 12)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            CardFaceView(rankText: "", suitText: "", isRed: false,
+                         joker: 1, width: 46, selected: true)
+                .rotationEffect(.degrees(-11))
+                .offset(y: 4)
+            VStack(spacing: 5) {
+                HStack(spacing: 10) {
+                    ornamentLine(flipped: true)
+                    Text("◆")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.gold)
+                    Text("更新公告")
+                        .font(.system(size: 31, weight: .black,
+                                      design: .rounded))
+                        .foregroundStyle(Theme.goldGradient)
+                        .shadow(color: Theme.gold.opacity(0.55),
+                                radius: 10)
+                    Text("◆")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.gold)
+                    ornamentLine(flipped: false)
+                }
+                HStack(spacing: 8) {
+                    Text("v\(announcement.version)")
+                        .font(.system(size: 13, weight: .black,
+                                      design: .rounded))
+                        .foregroundStyle(
+                            Color(red: 0.35, green: 0.20, blue: 0.0))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 3)
+                        .background(Theme.goldGradient, in: Capsule())
+                        .overlay(Capsule().strokeBorder(
+                            Theme.goldLight, lineWidth: 1))
+                    Text("一起来掼蛋 · 新版本来啦")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.cream.opacity(0.85))
+                }
+            }
+            CardFaceView(rankText: "", suitText: "", isRed: true,
+                         joker: 2, width: 46, selected: true)
+                .rotationEffect(.degrees(11))
+                .offset(y: 4)
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, 20)
+        .padding(.bottom, 10)
+    }
+
+    private func ornamentLine(flipped: Bool) -> some View {
+        LinearGradient(
+            colors: flipped
+                ? [Theme.gold.opacity(0), Theme.gold.opacity(0.85)]
+                : [Theme.gold.opacity(0.85), Theme.gold.opacity(0)],
+            startPoint: .leading, endPoint: .trailing)
+            .frame(width: 44, height: 1.6)
+    }
+
+    private func itemRow(_ item: Announcement.Item) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: item.icon)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.goldLight)
+                .frame(width: 42, height: 42)
+                .background(
+                    RadialGradient(
+                        colors: [Theme.gold.opacity(0.32),
+                                 Theme.gold.opacity(0.10)],
+                        center: .center, startRadius: 2,
+                        endRadius: 24),
+                    in: Circle())
+                .overlay(Circle().strokeBorder(
+                    Theme.gold.opacity(0.65), lineWidth: 1.2))
+                .shadow(color: Theme.gold.opacity(0.4), radius: 5)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 16.5, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(Theme.cream)
+                Text(item.desc)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(Theme.cream.opacity(0.78))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            Text("◆")
+                .font(.system(size: 8))
+                .foregroundStyle(Theme.gold.opacity(0.7))
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 9)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 8) {
+            Text("◆  🐔  ◆  🥚  ◆")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.gold.opacity(0.85))
+            Button {
+                SoundManager.shared.click()
+                SoundManager.shared.haptic()
+                onClose()
+            } label: {
+                Text("知道了")
+                    .font(.system(size: 19, weight: .black,
+                                  design: .rounded))
+                    .padding(.horizontal, 64)
+                    .padding(.vertical, 13)
+            }
+            .buttonStyle(NavyGoldButtonStyle(prominent: true))
+            .shadow(color: Theme.gold.opacity(glowPulse ? 0.75 : 0.45),
+                    radius: glowPulse ? 16 : 9, y: 3)
+            .scaleEffect(glowPulse ? 1.03 : 1.0)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 20)
+    }
+
+    /// 四角菱形金饰
+    private var cornerOrnaments: some View {
+        GeometryReader { geo in
+            ForEach(0..<4, id: \.self) { corner in
+                Text("◆")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.goldGradient)
+                    .shadow(color: Theme.gold.opacity(0.7),
+                            radius: 4)
+                    .position(
+                        x: corner % 2 == 0 ? 14 : geo.size.width - 14,
+                        y: corner < 2 ? 14 : geo.size.height - 14)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    /// 漂浮金色粒子（确定性伪随机位置，呼吸闪烁）
+    private var goldParticles: some View {
+        GeometryReader { geo in
+            ForEach(0..<30, id: \.self) { i in
+                let seed = Double(i) * 137.508
+                let x = (seed.truncatingRemainder(dividingBy: 97) / 97)
+                    * geo.size.width
+                let y = ((seed * 1.7).truncatingRemainder(
+                    dividingBy: 89) / 89) * geo.size.height
+                let r = 1.6 + Double(i % 4) * 0.9
+                Circle()
+                    .fill(Theme.goldLight)
+                    .frame(width: r * 2, height: r * 2)
+                    .shadow(color: Theme.gold, radius: 4)
+                    .position(x: x, y: y)
+                    .opacity(appeared
+                             ? (glowPulse ? 0.85 : 0.3) : 0)
+                    .animation(
+                        .easeInOut(duration: 1.3
+                                   + Double(i % 5) * 0.22)
+                        .repeatForever(autoreverses: true)
+                        .delay(Double(i % 7) * 0.14),
+                        value: glowPulse)
+            }
         }
     }
 }
