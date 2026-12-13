@@ -13,7 +13,7 @@ import QuartzCore
 ///    首出标记）在发牌开始时一次性挂到 layer 上，由渲染服务器
 ///    （GPU 合成）驱动，主线程在发牌全程零逐帧工作；
 ///  · SwiftUI 只负责把这个 UIView 放上牌桌，之后不再参与。
-/// 时序与 DealTiming 完全一致：中央牌堆顺时针连发四家、自己手牌
+/// 时序与 DealTiming 完全一致：中央牌堆逆时针连发四家、自己手牌
 /// 逐张飞入抬高底排后理牌滑入最终定位（落点与真实手牌坐标一致，
 /// 播完无缝切换）、级牌提示 + 首出标记后状态机才计时。
 struct DealAnimationView: UIViewRepresentable {
@@ -140,14 +140,14 @@ final class DealCanvasView: UIView {
         // 弹跳入场，发牌层不再画静态标记图，时序不变。
     }
 
-    /// 飞牌：56 手顺时针连发（与 build() 分帧构建，见上）。
+    /// 飞牌：56 手逆时针连发（己方→右家→对家→左家，与 build() 分帧构建，见上）。
     private func buildFlyingCards(hand: [Card], levelRank: Int,
                                   deck: CGPoint, w: CGFloat, h: CGFloat,
                                   cardW: CGFloat, handTop: CGFloat,
                                   handH: CGFloat) {
-        // 飞牌：56 手顺时针连发
+        // 飞牌：56 手逆时针连发（己方→右家→对家→左家）
         for emission in 0..<DealTiming.emissions {
-            let seat = emission % 4
+            let seat = [0, 3, 2, 1][emission % 4]
             let flightIndex = emission / 4
             if seat == 0 {
                 for pairOffset in 0..<2 {

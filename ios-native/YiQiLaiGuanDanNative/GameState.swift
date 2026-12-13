@@ -4,7 +4,7 @@
 // 流程规则来源：网页版 index.html 的 startRound / doTribute / doPlay /
 // doPass / advance / checkRoundEnd / settle / aiDecide / 倒计时 /
 // 一键理 computeGroups / 花色同花顺 findSuitFlushes。要点：
-//  · 4 人每人 27 张，出牌顺时针 = 座位 +1 (mod 4)，对家 = +2 (mod 4)；
+//  · 4 人每人 27 张，出牌逆时针 = 座位 -1 (mod 4)，下家在右手边（座位3），上家在左手边（座位1），对家 = +2 (mod 4)；
 //  · 首局红桃 3 先出（两张红桃 3 取座位号小者，与网页版一致）；
 //  · 进贡：双下时末游→头游、三游→二游，否则末游→头游；进贡者手里
 //    ≥2 张大王则抗贡免贡；进贡给最大牌（逢人配除外），还贡给 ≤10 的
@@ -38,7 +38,7 @@ import Foundation
 enum GameMode { case quick, full }
 
 /// 发牌动画时序（v2.0.5，不可跳过，总时长约 2.8 秒）：
-/// 中央牌堆逐轮顺时针连发（每轮每家 2 张、共 14 轮）→ 自己手牌
+/// 中央牌堆逐轮逆时针连发（每轮每家 2 张、共 14 轮）→ 自己手牌
 /// 理牌滑入定位 → 中央级牌提示 → 首出标记 → 进贡/开打倒计时。
 /// DealAnimationView 的 Core Animation 与本状态机共用同一组常量，
 /// 保证画面与状态切换严格同步。
@@ -679,7 +679,7 @@ final class GameViewModel: ObservableObject {
 
     private func nextAlive(_ seat: Int) -> Int {
         var n = seat
-        repeat { n = (n + 1) % 4 } while finished.contains(n)
+        repeat { n = (n + 3) % 4 } while finished.contains(n)  // 逆时针：下家在右手边
         return n
     }
 
@@ -1031,7 +1031,7 @@ final class GameViewModel: ObservableObject {
         let activeCount = aliveSeats().count
         let needPasses = finished.contains(last.seat) ? activeCount : activeCount - 1
         if passes >= needPasses {
-            // 本轮结束：赢家重新领出；赢家已走完则顺时针下一家领出，
+            // 本轮结束：赢家重新领出；赢家已走完则逆时针下一家领出，
             // 若正好是其队友即接风
             let leader = finished.contains(last.seat) ? nextAlive(last.seat) : last.seat
             if finished.contains(last.seat) && leader == (last.seat + 2) % 4 {

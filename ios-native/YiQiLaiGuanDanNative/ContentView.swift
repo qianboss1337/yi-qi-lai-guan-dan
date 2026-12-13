@@ -259,7 +259,7 @@ struct RulesView: View {
                         VStack(alignment: .leading, spacing: 18) {
                             section("基本玩法", icon: "person.2.fill", lines: [
                                 "四人两副牌（108 张），对家为一队，每人 27 张。",
-                                "轮流出牌，顺时针进行；先出完者为头游，其后依次二游、三游、末游。",
+                                "轮流出牌，逆时针进行，下家在右手边；先出完者为头游，其后依次二游、三游、末游。",
                                 "快速一局只打一副牌立即结算；完整对局从打 2 开始升级，一路打到过 A 分胜负。"
                             ])
                             section("牌型", icon: "rectangle.stack.fill", lines: [

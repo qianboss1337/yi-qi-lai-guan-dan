@@ -161,7 +161,7 @@ class Host:
     def next_alive(self, seat):
         n = seat
         while True:
-            n = (n + 1) % 4
+            n = (n + 3) % 4  # 逆时针，下家在右手边
             if n not in self.finished:
                 return n
 
@@ -236,6 +236,14 @@ for seat in range(4):
     # 旋转：本地 0=自己，本地 2=对家
     check((seat - seat) % 4 == 0 and ((seat + 2) - seat) % 4 == 2,
           "座位旋转映射")
+
+# 逆时针轮次：己方0→右家3→对家2→左家1→己方0
+seq = []
+s = 0
+for _ in range(4):
+    s = host.next_alive(s)
+    seq.append(s)
+check(seq == [3, 2, 1, 0], f"逆时针轮次顺序 {seq}")
 
 # 主机校验拒绝
 cur = host.current
