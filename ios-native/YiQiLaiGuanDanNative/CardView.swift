@@ -92,6 +92,7 @@ struct CardFaceView: View, Equatable {
     /// 轻量模式（发牌动画用）：纯色填充、无阴影，避免每帧
     /// 大量移动牌的离屏阴影/渐变重绘造成掉帧。
     var flat: Bool = false
+    var dimmed: Bool = false  // 单张牌自身变暗（托管/无牌可管/看对家牌），不套整条覆盖带
 
     private var height: CGFloat { width * 1.42 }
     private var ink: Color { isRed ? Theme.cardRed : Theme.cardBlack }
@@ -217,6 +218,9 @@ struct CardView: View, Equatable {
                      selected: selected,
                      levelBadge: badge,
                      flat: flat)
+            .saturation(dimmed ? 0.22 : 1.0)
+            .brightness(dimmed ? -0.20 : 0)
+            .contrast(dimmed ? 0.92 : 1.0)
     }
 }
 

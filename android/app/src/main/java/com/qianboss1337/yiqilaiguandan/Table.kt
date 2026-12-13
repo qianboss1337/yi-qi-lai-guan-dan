@@ -40,7 +40,7 @@ fun TableScreen(game: Game, lanState: LanUiState) {
     }
     val watchPartner = game.finished.contains(0) && !game.finished.contains(2) &&
         game.phase == Phase.PLAYING
-    val handAlpha = if (transparent || (!watchPartner && (game.trustee || game.noBeat))) 0.42f else 1f
+    val handAlpha = if (transparent) 0.42f else 1f // 托管/无牌可管改单张牌变暗，不再整手透明
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = maxWidth.value; val h = maxHeight.value
         val u = min(w / 874f, h / 402f).coerceIn(0.72f, 1.35f)
@@ -55,6 +55,29 @@ fun TableScreen(game: Game, lanState: LanUiState) {
 
         // 空白手势层：按下即透明、松开恢复；短点取消/过牌
         BlankGestureLayer(game, onTransparent = { transparent = it })
+        // 顶层触摸观察（不消费）：任意空白按下瞬间透明，绕开
+        // 上层展示控件/按钮对手势的拦截延迟；按钮/操作组/
+        // 手牌牌面/底栏区域除外，短点动作仍走空白手势层。
+        Box(Modifier.fillMaxSize().pointerInput(w, h) {
+            awaitPointerEventScope {
+                var activeId: PointerId? = null
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    for (ch in ev.changes) {
+                        val x = ch.position.x / density; val y = ch.position.y / density
+                        val excluded = (x > w - 340f && y < 64f) ||
+                            y > h - 52f ||
+                            (y > h - 230f && y < h - 140f && x > w / 2 - 240f && x < w / 2 + 240f) ||
+                            y > h - 140f
+                        if (ch.changedToDown() && activeId == null && !excluded) {
+                            activeId = ch.id; transparent = true
+                        } else if (ch.id == activeId && !ch.pressed) {
+                            activeId = null; transparent = false
+                        }
+                    }
+                }
+            }
+        })
 
         // 左上：状态栏 + 级牌框 + 播报
         Column(Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = 6.dp)) {
@@ -413,7 +436,7 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
                             }
                         }
                     }) {
-                        CardView(card, cardW, sel, game.roundLevel)
+                        CardView(card, cardW, sel, game.roundLevel, dimmed = game.trustee || game.noBeat || watchPartner)
                     }
                 }
                 groupLabel(group, game.roundLevel)?.let { (label, color) ->
@@ -482,7 +505,7 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
                 display.forEachIndexed { i, card ->
                     val sel = !watchPartner && game.selected.contains(card.id)
                     Box(Modifier.offset(x = (step * i).dp, y = (if (sel) 0f else 16f).dp)) {
-                        CardView(card, cardW, sel, game.roundLevel)
+                        CardView(card, cardW, sel, game.roundLevel, dimmed = game.trustee || game.noBeat || watchPartner)
                     }
                 }
             }

@@ -101,7 +101,7 @@ fun GoldButton(
 fun CardFace(
     rankText: String, suitText: String, isRed: Boolean, joker: Int = 0,
     width: Float = 54f, selected: Boolean = false, levelBadge: String? = null,
-    modifier: Modifier = Modifier
+    dimmed: Boolean = false, modifier: Modifier = Modifier
 ) {
     val height = width * 1.42f
     val ink = if (isRed) Theme.cardRed else Theme.cardBlack
@@ -148,6 +148,9 @@ fun CardFace(
             Text(suitText, color = ink.copy(alpha = 0.92f), fontSize = (width * 0.62f).sp,
                 modifier = Modifier.align(Alignment.Center).offset(x = (width * 0.10f).dp, y = (height * 0.16f).dp))
         }
+        // 单张牌自身变暗：压暗层按牌面圆角裁切（Box 已 clip），
+        // 不套整条矩形覆盖带（托管/无牌可管/看对家牌）
+        if (dimmed) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
         if (levelBadge != null) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding((width * 0.05f).dp)
@@ -163,10 +166,10 @@ fun CardFace(
 }
 
 @Composable
-fun CardView(card: Card, width: Float = 54f, selected: Boolean = false, levelRank: Int? = null, modifier: Modifier = Modifier) {
+fun CardView(card: Card, width: Float = 54f, selected: Boolean = false, levelRank: Int? = null, dimmed: Boolean = false, modifier: Modifier = Modifier) {
     val badge = if (levelRank != null && card.joker == 0 && card.rank == levelRank)
         if (card.suit == 1) "配" else "级" else null
-    CardFace(card.rankText, card.suitText, card.isRed, card.joker, width, selected, badge, modifier)
+    CardFace(card.rankText, card.suitText, card.isRed, card.joker, width, selected, badge, dimmed, modifier)
 }
 
 @Composable

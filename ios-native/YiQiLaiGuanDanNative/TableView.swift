@@ -292,6 +292,26 @@ struct TableView: View {
                     settlementOverlay(w: w, h: h)
                         .zIndex(200)
                 }
+                // 全屏触摸监听（UIKit，minimumPressDuration=0、
+                // 不取消下层触摸、与所有手势同时识别）：任意
+                // 空白按下瞬间透明化，绕开 SwiftUI DragGesture
+                // 与按钮/手牌手势的竞技延迟；按钮/操作组/手牌
+                // 牌面/底栏区域除外，短点动作仍走原空白手势。
+                PeekTouchOverlay(
+                    excluded: [
+                        CGRect(x: w - 340, y: 0, width: 340, height: 64),
+                        CGRect(x: 0, y: h - bottomBarH - 6,
+                               width: w, height: bottomBarH + 6),
+                        CGRect(x: actionDefault.x - 230,
+                               y: actionDefault.y - 42,
+                               width: 460, height: 84),
+                        CGRect(x: 0, y: handTop + 34,
+                               width: w, height: handH + 60)
+                    ],
+                    onPress: { peekVisual(true) },
+                    onRelease: { peekVisual(false) })
+                    .frame(width: w, height: h)
+                    .allowsHitTesting(false)
             }
             .frame(width: w, height: h)
             .offset(x: shakeOffset)
@@ -398,6 +418,14 @@ struct TableView: View {
             peekTransparent = false
         }
         return heldLong
+    }
+
+    /// UIKit 触摸层专用：只切透明化视觉，不动按下时刻，
+    /// 短点/按住判定仍归 blankPressGesture，避免长按松开
+    /// 被误判短点触发取消选中/过牌。
+    private func peekVisual(_ on: Bool) {
+        guard vm.phase == .playing else { return }
+        if peekTransparent != on { peekTransparent = on }
     }
 
     // MARK: - 背景与顶部
@@ -760,7 +788,7 @@ struct TableView: View {
         return ZStack {
             ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
                 CardView(card: card, width: cardW,
-                         selected: highlight, levelRank: vm.roundLevel)
+                         selected: highlight, levelRank: vm.roundLevel, dimmed: true)
                     .equatable()
                     .offset(x: CGFloat(index) * step - (totalW - cardW) / 2)
             }
@@ -920,9 +948,8 @@ struct TableView: View {
             // 托管或无牌可管阶段手牌发暗变灰（v2.0.34 Hayden
             // 追加：显示「当前没有大过上家的牌」期间同托管效果，
             // 过牌后 noBeat 清除自动恢复正常）
-            .saturation(vm.trustee || vm.noBeat || viewingPartnerHand ? 0.22 : 1.0)
-            .brightness(vm.trustee || vm.noBeat || viewingPartnerHand ? -0.20 : 0)
-            .contrast(vm.trustee || vm.noBeat || viewingPartnerHand ? 0.92 : 1.0)
+            // 发暗改到每张牌自身（CardView.dimmed），不再对
+            // 整个手牌容器套滤镜/覆盖带，避免矩形直边
             .animation(.easeInOut(duration: 0.3), value: vm.trustee)
             .animation(.easeInOut(duration: 0.3), value: vm.noBeat)
             // 按住空白透明化（v2.1.4，v2.1.7 去延迟）：按下
@@ -966,9 +993,9 @@ struct TableView: View {
                     .transition(.opacity
                         .combined(with: .scale(scale: 0.92)))
             } else if vm.trustee {
-                // 压暗层 + 点击取消：覆盖整个手牌区，托管时
+                // 透明点击层取消托管：覆盖整个手牌区（不画任何压暗带），托管时
                 // 手牌手势本就禁用，点任意处取消托管
-                Color.black.opacity(0.16)
+                Color.clear
                     .contentShape(Rectangle())
                     // 短点取消托管；按住透明化松开不取消（v2.1.4）
                     .gesture(blankPressGesture {
@@ -1027,7 +1054,7 @@ struct TableView: View {
         return ZStack {
             ForEach(Array(hand.enumerated()), id: \.offset) { index, card in
                 CardView(card: card, width: cardW, selected: false,
-                         levelRank: vm.roundLevel)
+                         levelRank: vm.roundLevel, dimmed: true)
                     .equatable()
                     .position(x: startX + CGFloat(index) * step + cardW / 2,
                               y: handH - 6 - cardW * 0.71)
@@ -1052,7 +1079,7 @@ struct TableView: View {
             ForEach(Array(hand.enumerated()), id: \.offset) { index, card in
                 let isSel = vm.selected.contains(card.id)
                 CardView(card: card, width: cardW, selected: isSel,
-                         levelRank: vm.roundLevel)
+                         levelRank: vm.roundLevel, dimmed: true)
                     .equatable()
                     .position(x: startX + CGFloat(index) * step + cardW / 2,
                               y: handH - 6 - cardW * 0.71 - (isSel ? 12 : 0))
@@ -1202,7 +1229,8 @@ struct TableView: View {
                 ForEach(Array(group.enumerated()), id: \.offset) { row, card in
                     let isSel = vm.selected.contains(card.id)
                     CardView(card: card, width: cardW, selected: isSel,
-                             levelRank: vm.roundLevel)
+                             levelRank: vm.roundLevel,
+                             dimmed: vm.trustee || vm.noBeat)
                         .equatable()
                         .position(x: gx + cardW / 2,
                                   y: baseY - CGFloat(row) * stepY
@@ -1973,5 +2001,98 @@ private struct ActionClusterView: View, Equatable {
         .buttonStyle(NavyGoldButtonStyle(prominent: prominent))
         .disabled(!enabled)
         .opacity(enabled ? 1.0 : 0.42)
+    }
+}
+
+/// 全屏触摸监听：UILongPressGestureRecognizer 最小持续 0 秒，
+/// 挂在 window 上、不取消下层触摸、与所有手势同时识别。
+/// SwiftUI DragGesture 在部分区域要等手势竞技判定，按下到
+/// onChanged 有明显延迟；UIKit 识别器在 touchesBegan 即回调。
+/// 排除区（按钮/操作组/手牌牌面/底栏）按下不触发。
+private struct PeekTouchOverlay: UIViewRepresentable {
+    var excluded: [CGRect]
+    var onPress: () -> Void
+    var onRelease: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        v.backgroundColor = .clear
+        context.coordinator.attach(to: v, excluded: excluded,
+                                   onPress: onPress, onRelease: onRelease)
+        return v
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.excluded = excluded
+        context.coordinator.onPress = onPress
+        context.coordinator.onRelease = onRelease
+        context.coordinator.ensureAttached(to: uiView)
+    }
+
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var excluded: [CGRect] = []
+        var onPress: () -> Void = {}
+        var onRelease: () -> Void = {}
+        private weak var hostView: UIView?
+        private var recognizer: UILongPressGestureRecognizer?
+        private var active = false
+
+        func attach(to view: UIView, excluded: [CGRect],
+                    onPress: @escaping () -> Void,
+                    onRelease: @escaping () -> Void) {
+            hostView = view
+            self.excluded = excluded
+            self.onPress = onPress
+            self.onRelease = onRelease
+            ensureAttached(to: view)
+        }
+
+        func ensureAttached(to view: UIView) {
+            hostView = view
+            guard recognizer == nil, let window = view.window else { return }
+            let r = UILongPressGestureRecognizer(
+                target: self, action: #selector(handle(_:)))
+            r.minimumPressDuration = 0
+            r.allowableMovement = .greatestFiniteMagnitude
+            r.cancelsTouchesInView = false
+            r.delaysTouchesBegan = false
+            r.delaysTouchesEnded = false
+            r.delegate = self
+            window.addGestureRecognizer(r)
+            recognizer = r
+        }
+
+        func detach() {
+            if let r = recognizer { r.view?.removeGestureRecognizer(r) }
+            recognizer = nil
+            if active { active = false; onRelease() }
+        }
+
+        @objc private func handle(_ r: UILongPressGestureRecognizer) {
+            switch r.state {
+            case .began:
+                guard let host = hostView else { return }
+                let loc = r.location(in: host)
+                if excluded.contains(where: { $0.contains(loc) }) { return }
+                active = true
+                onPress()
+            case .ended, .cancelled, .failed:
+                if active { active = false; onRelease() }
+            default:
+                break
+            }
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
     }
 }

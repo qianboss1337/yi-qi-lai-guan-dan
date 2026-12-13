@@ -7,3 +7,5 @@ XcodeGen，跨目录引用 `../ios-native/` 的全原生源码打包未签名 IP
 
 旧壳版（WKWebView）源码不在这里，完整备份在仓库根目录
 `ios-shell-backup/`，需要回退时把那里的文件拷回本目录即可。
+
+<!-- rebuild trigger: trustee dim per-card + instant peek -->
