@@ -3,6 +3,7 @@ package com.qianboss1337.yiqilaiguandan
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
 import kotlin.math.min
@@ -72,7 +73,10 @@ class Game(ctx: Context) {
     }
     private fun cancelJobs() { jobs.forEach { it.cancel() }; jobs.clear() }
 
-    var screen = Screen.HOME
+    // screen 必须是 Compose 状态（v1.0.2 修点击进不去对局）：
+    // 此前是普通 var，startGame 改了 screen 但 App 没读 tick、
+    // 不触发重组，画面停在首页只有对局声音
+    var screen by mutableStateOf(Screen.HOME)
     var mode = GameMode.FULL
     var phase = Phase.IDLE
     var hands: List<List<Card>> = listOf(emptyList(), emptyList(), emptyList(), emptyList())

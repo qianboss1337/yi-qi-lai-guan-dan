@@ -4,8 +4,8 @@
 
 | | 网页版 | iOS 原生版 | 安卓版 |
 |---|---|---|---|
-| 当前版本 | v1.3.9 | v2.1.7 | v1.0.1 |
-| 玩法入口 | [在线游玩](https://qianboss1337.github.io/yi-qi-lai-guan-dan/) | [Releases 下载 IPA](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/v2.1.7) 侧载 | [Releases 下载 APK](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/android-v1.0.1) 安装 |
+| 当前版本 | v1.3.9 | v2.1.8 | v1.0.2 |
+| 玩法入口 | [在线游玩](https://qianboss1337.github.io/yi-qi-lai-guan-dan/) | [Releases 下载 IPA](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/v2.1.8) 侧载 | [Releases 下载 APK](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/android-v1.0.2) 安装 |
 | 平台 | 手机/电脑浏览器（横屏） | iPhone / iPad | 安卓手机 |
 
 > 手机游玩请横屏，游戏为横屏设计，竖屏会提示旋转手机。原生版竖屏打开先播启动动画，播完转横屏进游戏并锁定横屏。
@@ -30,13 +30,13 @@
 
 纯原生 HTML / CSS / JavaScript 单文件（`index.html`，约 2.6 MB），无第三方库；人物语音为预生成录音内嵌，背景音乐与音效由 WebAudio 合成，保存后离线也能玩。功能包括一键理牌（按牌型分组、竖排组合标签）、花色按钮一键选同花顺、智能提示、滑动选牌、AI 托管、牌型特效、首页漂浮牌等。
 
-## iOS 全原生版（v2.1.7）
+## iOS 全原生版（v2.1.8）
 
 SwiftUI 全原生重写（无 WebView），规则与 AI 照网页版，桌面名称「一起来掼蛋·原生」，与旧壳版 Bundle ID 不同、可以并存安装对比。桌面图标为鸡和蛋版（金色「掼蛋」大字 + 母鸡金蛋 + 红桃 A）。
 
 ### 下载与安装
 
-1. 打开 [Releases 最新版 v2.1.7](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/v2.1.7)，下载附件 `YiQiLaiGuanDan-v2.1.7.ipa`。
+1. 打开 [Releases 最新版 v2.1.8](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/v2.1.8)，下载附件 `YiQiLaiGuanDan-v2.1.8.ipa`。
 2. 用侧载工具（如 AltStore / SideStore / 爱思助手等）导入签名安装。
 3. 覆盖安装即可升级，数据保留。
 
@@ -94,6 +94,7 @@ SwiftUI 全原生重写（无 WebView），规则与 AI 照网页版，桌面名
 
 ### iOS 原生版
 
+- v2.1.8：👆 修复牌桌部分空白区域按住透明延迟；👆 按住空白时隐藏倒计时和操作按钮。
 - v2.1.7：🃏 修复接风、级牌顺子大小、逢人配配牌规则（接风领出给对家、顺子/连对/钢板/同花顺主牌按自然点数、逢人配歧义取最大、三带二可带王对、双贡分配与合计抗贡、还贡兜底、超时领出不拆炸弹）。
 - v2.1.6：修复部分设备启动竖屏首页裁切（竖屏只显示旋转提示、方向锁定全设备生效），局域网联机进页主动触发本地网络权限弹窗、被拒引导去设置开启。
 - v2.1.5：首页右上角常驻「更新日志」按钮，点击查看历次版本更新列表（可滚动）。规矩：每次更新都要加入更新日志，日志内容由 Hayden 决定、先确认文案再定稿。
@@ -123,9 +124,10 @@ SwiftUI 全原生重写（无 WebView），规则与 AI 照网页版，桌面名
 
 ### 安卓版
 
+- v1.0.2：👆 修复牌桌部分空白区域按住透明延迟；👆 按住空白时隐藏倒计时和操作按钮；🤖 修复首页漂浮牌聚集和标题底框；🤖 修复首页点击进不去对局。
 - v1.0.1：🃏 修复接风、级牌顺子大小、逢人配配牌规则（与 iOS v2.1.7 同步，联机判定一致）。
 - v1.0.0：🤖 一起来掼蛋安卓版首发，与 iPhone 版局域网同房联机。
 
-## 安卓版（v1.0.1）
+## 安卓版（v1.0.2）
 
-Kotlin + Jetpack Compose 全原生，按 iOS 原生版一比一还原，源码在 `android/`。局域网联机与 iPhone 版同房互通（同 WiFi 自动发现、AI 补位、掉线托管重连）。APK 在 [Releases 安卓版 v1.0.1](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/android-v1.0.1) 下载，允许未知来源后直接安装。
+Kotlin + Jetpack Compose 全原生，按 iOS 原生版一比一还原，源码在 `android/`。局域网联机与 iPhone 版同房互通（同 WiFi 自动发现、AI 补位、掉线托管重连）。APK 在 [Releases 安卓版 v1.0.2](https://github.com/qianboss1337/yi-qi-lai-guan-dan/releases/tag/android-v1.0.2) 下载，允许未知来源后直接安装。

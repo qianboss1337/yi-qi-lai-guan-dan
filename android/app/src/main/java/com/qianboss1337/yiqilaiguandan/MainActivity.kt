@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
@@ -45,6 +46,12 @@ import kotlin.random.Random
 data class LogItem(val icon: String, val title: String, val desc: String = "")
 data class Announcement(val version: String, val items: List<LogItem>)
 val CHANGELOG = listOf(
+    Announcement("1.0.2", listOf(
+        LogItem("👆", "修复牌桌部分空白区域按住透明延迟"),
+        LogItem("👆", "按住空白时隐藏倒计时和操作按钮"),
+        LogItem("🤖", "修复首页漂浮牌聚集和标题底框"),
+        LogItem("🤖", "修复首页点击进不去对局")
+    )),
     Announcement("1.0.1", listOf(
         LogItem("🤖", "修复选牌被清、发牌期手牌可见、断线重连等多个问题"),
         LogItem("👆", "按住空白透明化改为即时响应")
@@ -53,7 +60,7 @@ val CHANGELOG = listOf(
 )
 
 /**
- * Game 移入 ViewModel（v1.0.1）：Activity 重建（旋转/主题/字体等
+ * Game 移入 ViewModel（v1.0.2）：Activity 重建（旋转/主题/字体等
  * 配置变化）不再丢局，联机房间与对局状态都保留。
  */
 class GameViewModel(app: Application) : AndroidViewModel(app) {
@@ -83,7 +90,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        // 切后台冻结倒计时与 BGM（v1.0.1）
+        // 切后台冻结倒计时与 BGM（v1.0.2）
         if (::vm.isInitialized) vm.game.setPaused(true)
         Sound.pauseBGM()
     }
@@ -107,7 +114,7 @@ fun App(vm: GameViewModel) {
         Sound.bgmOn = game.settings.bgm == 1; Sound.sfxOn = game.settings.sfx == 1; Sound.vibOn = game.settings.vib == 1
         Sound.setBGM(game.settings.bgm == 1)
     }
-    // 刘海/挖孔适配（v1.0.1）：背景铺满，内容避开 safeDrawing 区域
+    // 刘海/挖孔适配（v1.0.2）：背景铺满，内容避开 safeDrawing 区域
     Box(Modifier.fillMaxSize().background(Theme.tableGradient)
         .windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (!launched) {
@@ -201,8 +208,10 @@ fun HomeScreen(game: Game, lanState: LanUiState) {
         val w = maxWidth.value; val h = maxHeight.value
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Spacer(Modifier.height((h * 0.07f).dp))
+            // 标题只用字形阴影（v1.0.2）：Modifier.shadow 会在文字
+            // 后画一块深色圆角底框，截图里标题后那块就是它
             Text("一起来掼蛋", color = Theme.goldLight, fontSize = 52.sp, fontWeight = FontWeight.Black,
-                modifier = Modifier.shadow(8.dp, RoundedCornerShape(8.dp), ambientColor = Theme.gold, spotColor = Theme.gold))
+                style = TextStyle(shadow = Shadow(Theme.gold.copy(alpha = 0.55f), Offset(0f, 3f), 14f)))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(64.dp, 1.5.dp).background(Brush.horizontalGradient(listOf(Color.Transparent, Theme.gold))))
                 Text("◆ 两副牌 · 逢人配 · 升级打 A ◆", color = Theme.cream.copy(alpha = 0.9f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -274,8 +283,10 @@ fun FloatingCards(w: Float, h: Float) {
     val cards = remember {
         faces.mapIndexed { i, (f, j) ->
             FloatCard(
-                x = w * (0.06f + 0.11f * i) + Random.nextFloat() * 30,
-                y = if (i % 2 == 0) h * 0.16f else h * 0.62f,
+                // 全屏分散初始位（v1.0.2）：横向铺满、纵向错落，
+                // 不再挤在左侧
+                x = (w * (0.04f + 0.105f * i)).coerceAtMost((w - 70f).coerceAtLeast(0f)),
+                y = h * listOf(0.10f, 0.58f, 0.24f, 0.70f, 0.14f, 0.62f, 0.30f, 0.74f, 0.18f)[i],
                 vx = (Random.nextFloat() - 0.5f) * 90, vy = (Random.nextFloat() - 0.5f) * 70,
                 rot = (Random.nextFloat() - 0.5f) * 24, vr = (Random.nextFloat() - 0.5f) * 14,
                 rank = f.first, suit = f.second, red = f.third, joker = j, width = 62f
@@ -291,14 +302,36 @@ fun FloatingCards(w: Float, h: Float) {
         val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val listener = object : SensorEventListener {
+            private var baseX: Float? = null
+            private var baseY: Float? = null
             override fun onSensorChanged(e: SensorEvent) {
-                // 横屏：重力分量映射漂移加速度，倾斜速度匹配漂浮速度
-                tiltX = -e.values[1] * 14f; tiltY = e.values[0] * 10f
+                // 重力校准（v1.0.2 修漂浮牌全挤左边）：以进入首页时
+                // 的姿态为零点，只取相对倾斜并限幅+死区。此前用绝对
+                // 重力，模拟器/横屏下恒定分量把 9 张牌全压到左墙。
+                if (baseX == null) { baseX = e.values[1]; baseY = e.values[0] }
+                val dx = -(e.values[1] - (baseX ?: 0f)) * 12f
+                val dy = (e.values[0] - (baseY ?: 0f)) * 9f
+                tiltX = if (abs(dx) < 6f) 0f else dx.coerceIn(-38f, 38f)
+                tiltY = if (abs(dy) < 6f) 0f else dy.coerceIn(-30f, 30f)
             }
             override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         }
         if (sensor != null) sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
         onDispose { sm.unregisterListener(listener) }
+    }
+    // 尺寸变化（旋转/模拟器窗口）时若牌挤在一起或越界，重新分散
+    LaunchedEffect(w, h) {
+        if (w > 200f && h > 200f) {
+            val spread = (cards.maxOf { it.x } - cards.minOf { it.x })
+            if (spread < w * 0.45f || cards.any { it.x > w - 60f || it.y > h - 80f }) {
+                cards.forEachIndexed { i, c ->
+                    c.x = (w * (0.04f + 0.105f * i)).coerceAtMost((w - 70f).coerceAtLeast(0f))
+                    c.y = h * listOf(0.10f, 0.58f, 0.24f, 0.70f, 0.14f, 0.62f, 0.30f, 0.74f, 0.18f)[i]
+                    c.vx = (Random.nextFloat() - 0.5f) * 110f
+                    c.vy = (Random.nextFloat() - 0.5f) * 80f
+                }
+            }
+        }
     }
     LaunchedEffect(Unit) {
         var last = System.nanoTime()
@@ -325,10 +358,13 @@ fun FloatingCards(w: Float, h: Float) {
                     val a = cards[i]; val b = cards[j]
                     val dx = (b.x - a.x); val dy = (b.y - a.y)
                     val d2 = dx * dx + dy * dy
-                    if (d2 < 110f * 110f && d2 > 1f) {
-                        val d = sqrt(d2); val push = (110f - d) / d * 42f * dt
-                        a.vx -= dx * push * 0.02f; a.vy -= dy * push * 0.02f
-                        b.vx += dx * push * 0.02f; b.vy += dy * push * 0.02f
+                    if (d2 < 130f * 130f) {
+                        val d = sqrt(d2).coerceAtLeast(1f)
+                        val ux = if (d2 > 1f) dx / d else 1f
+                        val uy = if (d2 > 1f) dy / d else 0.3f
+                        val push = (130f - d) * 0.55f * dt
+                        if (i != dragIdx) { a.x -= ux * push; a.y -= uy * push; a.vx -= ux * 26f * dt; a.vy -= uy * 26f * dt }
+                        if (j != dragIdx) { b.x += ux * push; b.y += uy * push; b.vx += ux * 26f * dt; b.vy += uy * 26f * dt }
                     }
                 }
                 frame++
@@ -520,7 +556,7 @@ fun RulesPanel(onClose: () -> Unit) {
         ),
         "操作小贴士" to listOf(
             "点选手牌或滑动选牌，点空白处取消选中；理牌后短按组合整组选，长按选单张。",
-            "按住牌桌空白处，手牌和倒计时变半透明，松开恢复。",
+            "按住牌桌空白处，手牌变半透明、倒计时和操作按钮隐藏，松开恢复。",
             "花色按钮一键选同花顺，有同花顺时彩色金边、没有时灰色。",
             "每回合 15 秒，超时自动不出或系统帮出最小牌；无牌可管时点空白立即过牌。",
             "托管后 AI 代打，点中央大字或托管按钮取消。"

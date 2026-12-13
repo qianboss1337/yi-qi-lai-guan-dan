@@ -24,12 +24,12 @@ struct TableView: View {
     // 炸弹震屏偏移（v2.0.15 牌型特效，Core Animation 层在 ComboFxView）
     @State private var shakeOffset: CGFloat = 0
 
-    // 按住空白透明化（v2.1.4 Hayden 按参考视频要求；
-    // v2.1.7 Hayden 要求去除延迟）：对局中手指一按下牌桌
-    // 空白处，己方手牌（横排/理牌列式/对家牌）与倒计时
-    // 圆环立即变半透明，透看牌桌与打出的牌；松开立即
-    // 恢复。短点仍是取消选中/无牌可管过牌，按住看牌后
-    // 松开不触发取消/过牌；操作按钮保持正常不透明。
+    // 按住空白透明化（v2.1.4；v2.1.7 去延迟；v2.1.8
+    // Hayden 反馈部分空白仍延迟且要求隐藏操作组）：
+    // 对局中手指一按下牌桌任意空白处，己方手牌立即变
+    // 半透明，倒计时与不出/提示/出牌按钮全部隐藏，
+    // 透看牌桌与打出的牌；松开立即恢复。短点仍是取消
+    // 选中/无牌可管过牌，按住看牌后松开不触发。
     @State private var peekTransparent = false
 
     private var scaleFactor: CGFloat { CGFloat(settings.scale) / 100.0 }
@@ -78,6 +78,7 @@ struct TableView: View {
                 levelPanel
                     .frame(width: 160, alignment: .leading)
                     .position(x: 2 + 80, y: 64)
+                    .allowsHitTesting(false)
                     .zIndex(30)
                 topRightButtons
                     .position(x: w - margin - 156,
@@ -90,9 +91,16 @@ struct TableView: View {
                 // 头像位置按参考图（v2.0.31）：对家顶中、
                 // 左家左中、右家右中；己方头像进左下角底部栏
                 // （见 bottomControls），不再悬在手牌左上方。
-                seatBadge(seat: 2).position(x: w / 2, y: finishLabel(2) != nil ? 44 : 34).zIndex(40)
-                seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34).zIndex(40)
-                seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34).zIndex(40)
+                // 徽章/级牌框等纯展示层不拦截触摸（v2.1.8）：
+                // 以前按在这些区域上背景手势收不到、透明化
+                // 没反应或像延迟；现在穿透到背景空白手势，
+                // 任意空白按下即时透明。
+                seatBadge(seat: 2).position(x: w / 2, y: finishLabel(2) != nil ? 44 : 34)
+                    .allowsHitTesting(false).zIndex(40)
+                seatBadge(seat: 1).position(x: margin + 56, y: h * 0.34)
+                    .allowsHitTesting(false).zIndex(40)
+                seatBadge(seat: 3).position(x: w - margin - 56, y: h * 0.34)
+                    .allowsHitTesting(false).zIndex(40)
 
                 // 气泡与各座位最近出牌：发牌期间整组不进视图树，
                 // 徽章计数低频更新触发重排时牌桌足够轻（v2.0.8 防掉帧）
@@ -131,9 +139,8 @@ struct TableView: View {
                 // 倒计时在固定居中的操作组内，己方回合才显示。
                 if vm.phase == .playing && vm.currentSeat != 0 {
                     clockView
-                        .opacity(peekTransparent ? 0.4 : 1)
-                        .animation(.easeOut(duration: 0.08),
-                                   value: peekTransparent)
+                        .opacity(peekTransparent ? 0 : 1)
+                        .allowsHitTesting(false)
                         .position(clockPosition(w: w, h: h, handTop: handTop))
                         .zIndex(65)
                 }
@@ -184,6 +191,7 @@ struct TableView: View {
                     // 底部栏「恢复」按钮保留。常驻视图树只改
                     // 透明度，显隐不重建、不跳动。
                     let showAction = vm.isPlayerTurn && !vm.trustee
+                        && !peekTransparent
                     ActionClusterView(
                         pos: actionDefault,
                         scaleFactor: scaleFactor,
@@ -192,15 +200,13 @@ struct TableView: View {
                         passEnabled: canPass,
                         playEnabled: showAction && vm.canPlaySelected,
                         noBeatOnly: vm.noBeat,
-                        clockOpacity: peekTransparent ? 0.4 : 1,
+                        clockOpacity: 1,
                         onHint: { vm.hint() },
                         onPass: { vm.pass() },
                         onPlay: { vm.playSelected() })
                         .equatable()
                         .opacity(showAction ? 1 : 0)
                         .allowsHitTesting(showAction)
-                        .animation(.easeInOut(duration: 0.25),
-                                   value: showAction)
                         .zIndex(70)
 
                     // 无牌可管提示（v2.0.35 Hayden 纠正：金字叠在
@@ -248,6 +254,7 @@ struct TableView: View {
                                 : 0)
                         .id(vm.dealStartedAt)
                         .position(firstMarkPosition(w: w, h: h))
+                        .allowsHitTesting(false)
                         .transition(.opacity
                             .combined(with: .scale(scale: 0.8))
                             .combined(with: .offset(x: 24)))
@@ -461,6 +468,12 @@ struct TableView: View {
             topButton("首页", icon: "house.fill") { vm.goHome() }
             topButton("重开", icon: "arrow.counterclockwise") { vm.restartRound() }
         }
+        // 按钮间隙空白也进透明化（v2.1.8），按钮本身优先
+        .background(Color.clear.contentShape(Rectangle())
+            .gesture(blankPressGesture {
+                if vm.noBeat { vm.noBeatPassNow() }
+                else { vm.clearSelection() }
+            }))
     }
 
     private func topButton(_ title: String, icon: String,
@@ -838,6 +851,14 @@ struct TableView: View {
             .padding(.horizontal, 12)
         }
         .frame(width: width)
+        // 底栏空白（头像/按钮之间）进透明化（v2.1.8）：
+        // 以前 bottomControls 整幅盖住底栏背景手势，
+        // 按底栏空白没反应；按钮在上层优先不受影响。
+        .background(Color.clear.contentShape(Rectangle())
+            .gesture(blankPressGesture {
+                if vm.noBeat { vm.noBeatPassNow() }
+                else { vm.clearSelection() }
+            }))
     }
 
     private func suitButton(suit: Int) -> some View {
@@ -908,7 +929,6 @@ struct TableView: View {
             // 即只手牌牌面变半透明（含理牌标签），金字/取消
             // 托管大字在 Group 外保持醒目；松开立即恢复。
             .opacity(peekTransparent ? 0.4 : 1)
-            .animation(.easeOut(duration: 0.08), value: peekTransparent)
 
             if viewingPartnerHand {
                 // 对家牌金色大字（透明无卡片，投影描边醒目）
@@ -1042,7 +1062,14 @@ struct TableView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard n > 0, !vm.trustee,
+                    if vm.trustee {
+                        if handDrag.slideSelecting == nil {
+                            handDrag.slideInvalid = true
+                            beginPeekPress()
+                        }
+                        return
+                    }
+                    guard n > 0,
                           !handDrag.slideInvalid else { return }
                     // v2.0.24 命中收紧 + v2.0.25 滑动选牌：
                     // 起点必须落在牌面上（纵向容差 3pt，选中
@@ -1214,7 +1241,15 @@ struct TableView: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    guard !vm.trustee, !handDrag.groupedInvalid else { return }
+                    if vm.trustee {
+                        if handDrag.groupedStart == nil {
+                            handDrag.groupedStart = Date()
+                            handDrag.groupedInvalid = true
+                            beginPeekPress()
+                        }
+                        return
+                    }
+                    guard !handDrag.groupedInvalid else { return }
                     let col = columnIndex(at: value.location.x,
                                           groupX: groupX,
                                           groupWidths: groupWidths)

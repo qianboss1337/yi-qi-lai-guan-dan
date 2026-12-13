@@ -626,7 +626,7 @@ struct RulesView: View {
                             ])
                             section("操作小贴士", icon: "hand.tap.fill", lines: [
                                 "滑动手牌可连续选牌，点按切换，点空白处取消选择。",
-                                "按住牌桌空白处不放，手牌和倒计时变半透明方便看牌桌，松开恢复。",
+                                "按住牌桌空白处不放，手牌变半透明、倒计时和操作按钮隐藏，方便看牌桌，松开恢复。",
                                 "花色按钮一键选取该花色的同花顺；「理牌」按牌型分组显示。",
                                 "出牌操作组固定居中、己方回合才显示，大小在设置里调整；每回合 15 秒，超时自动处理。",
                                 "托管后由 AI 代打，点中央「取消托管」大字或右下「托管中」按钮随时接管。"
@@ -753,6 +753,16 @@ struct Announcement {
     /// 每次升版必须在最前面新增一条本版条目，日志写什么
     /// 内容由 Hayden 决定，先发他确认文案后再定稿打包。
     static let history: [Announcement] = [
+        Announcement(
+            version: "2.1.8",
+            items: [
+                Item(icon: "👆",
+                     title: "修复牌桌部分空白区域按住透明延迟",
+                     desc: ""),
+                Item(icon: "👆",
+                     title: "按住空白时隐藏倒计时和操作按钮",
+                     desc: ""),
+            ]),
         Announcement(
             version: "2.1.7",
             items: [

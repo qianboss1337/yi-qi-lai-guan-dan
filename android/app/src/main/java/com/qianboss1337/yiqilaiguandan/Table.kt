@@ -135,7 +135,7 @@ fun TableScreen(game: Game, lanState: LanUiState) {
         game.fx?.let { FxLayer(it) }
 
         // 操作组：己方回合固定居中（不出-倒计时-提示-出牌）
-        if (game.isPlayerTurn && game.phase == Phase.PLAYING && !game.trustee) {
+        if (game.isPlayerTurn && game.phase == Phase.PLAYING && !game.trustee && !transparent) {
             val scaleBtn = game.settings.scale / 100f
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = (168 * u).dp).scale(scaleBtn),
@@ -143,7 +143,7 @@ fun TableScreen(game: Game, lanState: LanUiState) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 GoldButton("不出", fontSize = 18f, modifier = Modifier.width(104.dp)) { game.pass() }
-                CountdownRing(game.countdown, 48f, Modifier.alpha(if (transparent) 0.4f else 1f))
+                CountdownRing(game.countdown, 48f)
                 GoldButton("提示", fontSize = 18f, modifier = Modifier.width(104.dp)) { game.hint() }
                 GoldButton("出牌", prominent = true, fontSize = 18f, modifier = Modifier.width(118.dp),
                     enabled = game.canPlaySelected) { game.playSelected() }
@@ -178,10 +178,10 @@ fun TableScreen(game: Game, lanState: LanUiState) {
                     style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.85f), Offset(0f, 3f), 8f)))
             }
         }
-        if (game.noBeat && !game.trustee) {
+        if (game.noBeat && !game.trustee && !transparent) {
             Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                CountdownRing(game.countdown, 52f, Modifier.alpha(if (transparent) 0.4f else 1f))
+                CountdownRing(game.countdown, 52f)
                 GoldButton("不出", prominent = true, fontSize = 19f, modifier = Modifier.width(120.dp)) { game.noBeatPassNow() }
             }
         }
@@ -269,7 +269,7 @@ fun SeatBadge(game: Game, seat: Int, modifier: Modifier, u: Float, transparent: 
                     if (game.netTrusteeSeats.contains(seat)) Text("托管中", color = Theme.gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            if (isCurrent) CountdownRing(game.countdown, 42f * u, Modifier.alpha(if (transparent) 0.4f else 1f))
+            if (isCurrent && !transparent) CountdownRing(game.countdown, 42f * u)
         }
         game.bubble[seat]?.let { text ->
             Spacer(Modifier.height(5.dp))
@@ -441,7 +441,10 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
                                 if (down.isConsumed) continue
                                 // 须点在牌面上：牌上方空白不消费，交给空白层取消选中
                                 val downXD = down.position.x / density.density
-                                if (downXD < 0f || downXD > totalW) continue
+                                // 牌上方空白不消费（v1.0.2）：交给空白层
+                                // 即时透明，此前整块消费导致该区域延迟/无反应
+                                if (downXD < 0f || downXD > totalW ||
+                                    down.position.y / density.density < 14f) continue
                                 down.consume()
                                 fun idxAt(x: Float): Int {
                                     val lx = x / density.density
