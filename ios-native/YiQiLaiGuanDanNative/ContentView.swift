@@ -703,13 +703,12 @@ struct Announcement {
     /// 每次升版必须在最前面新增一条本版条目，日志写什么
     /// 内容由 Hayden 决定，先发他确认文案后再定稿打包。
     static let history: [Announcement] = [
-        // v2.1.6 日志草稿：文案待 Hayden 确认后定稿
         Announcement(
             version: "2.1.6",
             items: [
                 Item(icon: "📱",
                      title: "修复部分设备启动竖屏显示异常",
-                     desc: "草稿，待确认"),
+                     desc: ""),
             ]),
         Announcement(
             version: "2.1.5",
