@@ -1,4 +1,4 @@
-# 一起来掼蛋 · 全原生 iOS 版（v2.1.0）
+# 一起来掼蛋 · 全原生 iOS 版（v2.1.1）
 
 「一起来掼蛋」的全原生 SwiftUI 版：游戏逻辑与界面全部用 Swift 重写，不再内嵌网页。
 
@@ -7,7 +7,7 @@
 | | 旧壳版 `ios-shell-backup/`（备份） | 原生版 `ios-native/`（本目录） |
 |---|---|---|
 | 实现 | WKWebView 加载内嵌 `index.html` | SwiftUI 原生界面 + Swift 游戏引擎 |
-| 版本 | v1.3.8 | v2.1.0 |
+| 版本 | v1.3.8 | v2.1.1 |
 | Bundle ID | `com.qianboss1337.yiqilaiguandan` | `com.qianboss1337.yiqilaiguandan.native` |
 | 桌面名称 | 一起来掼蛋 | 一起来掼蛋·原生 |
 | 液态玻璃 | 设置页原生玻璃面板，其余为网页效果 | 系统原生 Liquid Glass（iOS 26 SDK 编译） |

@@ -171,8 +171,15 @@ final class GameViewModel: ObservableObject {
     var netTrusteeSeats: Set<Int> = []
     /// 客人自己在主机坐标的座位号。
     var netMySeat: Int = 0
-    /// 联机自测加速（AI 思考/发牌衔接缩短），仅自测时开。
+    /// 联机自测加速（AI 思考/发牌衔接缩短），仅自测真正运行
+    /// 时才生效。v2.1.1 修复：此前自测中途离开房间时该标志
+    /// 不清除，会残留到快速一局/完整对局/普通联机，导致所有
+    /// 模式发牌动画只播 0.6 秒就开打、AI 抢先行动。现在普通
+    /// 开局入口一律清除，且生效条件还要自测确实在运行。
     var netSelfTestFast = false
+    var selfTestFastActive: Bool {
+        netSelfTestFast && lan.selfTestRunning
+    }
     let lan = LanManager()
     private var netEventSeq: Int = 0
     private var lastNetEvent: NetEvent? = nil
@@ -184,6 +191,12 @@ final class GameViewModel: ObservableObject {
     private var dealSeqCounter: Int = 0
     private var settlementInfo: NetSettlement? = nil
     private var guestAlarmSeats: Set<Int> = []
+    /// 客人本地发牌动画未播完时暂存的主机最新快照（v2.1.1）：
+    /// 主机先开打的 playing/tribute 快照不能截断客人动画，
+    /// 等本地动画播满 DealTiming.total 再应用，期间锁定操作、
+    /// 不启动本地倒计时。
+    private var pendingGuestSnapshot: NetSnapshot? = nil
+    private var guestDealWork: DispatchWorkItem? = nil
 
     let settings: AppSettings
 
@@ -284,6 +297,7 @@ final class GameViewModel: ObservableObject {
     // MARK: 开局 / 回合流转
 
     func startGame(mode: GameMode) {
+        netSelfTestFast = false
         netReset()
         self.mode = mode
         teamLevelIdx = [0, 0]
@@ -349,6 +363,8 @@ final class GameViewModel: ObservableObject {
         aiWork?.cancel(); aiWork = nil
         dealWork?.cancel(); dealWork = nil
         trustee = false
+        netSelfTestFast = false
+        cancelPendingGuestSnapshot()
         phase = .idle
         firstMarkSeat = -1
         dealCounter.counts = [0, 0, 0, 0]
@@ -392,6 +408,7 @@ final class GameViewModel: ObservableObject {
     /// 以前点进对局的同一帧要同时拆首页、建整桌、建上百个
     /// 发牌图层，主线程一帧堵出 26–52 FPS 低点。
     private func scheduleStartRound(first: Bool) {
+        if !selfTestFastActive { netSelfTestFast = false }
         phase = .idle
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.screen == .game,
@@ -511,13 +528,32 @@ final class GameViewModel: ObservableObject {
         }
         dealWork = work
         DispatchQueue.main.asyncAfter(
-            deadline: .now() + (netSelfTestFast ? 0.6 : DealTiming.total),
+            deadline: .now() + (selfTestFastActive ? 0.6 : DealTiming.total),
             execute: work)
         netBroadcast()
     }
 
     private func finishDeal() {
         guard phase == .dealing else { return }
+        // 硬校验（v2.1.1）：除联机自测外，发牌动画必须播满
+        // DealTiming.total（约 2.82 秒）才允许进贡/开打。任何
+        // 提前触发（残留加速标志、旧定时器）都顺延到播完，
+        // 保证播完前 AI 不行动、倒计时不启动、不能出牌。
+        if !selfTestFastActive {
+            let elapsed = Date().timeIntervalSince(dealStartedAt)
+            if elapsed < DealTiming.total - 0.02 {
+                let token = gameToken
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self = self, self.gameToken == token else { return }
+                    self.finishDeal()
+                }
+                dealWork = work
+                DispatchQueue.main.asyncAfter(
+                    deadline: .now() + (DealTiming.total - elapsed),
+                    execute: work)
+                return
+            }
+        }
         dealCounter.counts = hands.map { $0.count }
         let leader = pendingLeader
         let note = pendingNote
@@ -539,7 +575,7 @@ final class GameViewModel: ObservableObject {
             }
             dealWork = work
             DispatchQueue.main.asyncAfter(
-                deadline: .now() + (netSelfTestFast ? 0.3 : 1.6),
+                deadline: .now() + (selfTestFastActive ? 0.3 : 1.6),
                 execute: work)
             netBroadcast()
         } else {
@@ -793,7 +829,7 @@ final class GameViewModel: ObservableObject {
             + (lastCombo == nil ? 0.35
                : (lastCombo!.isBombClass ? 0.55 : 0.15))
             + (opponentMin <= 2 || partnerRemaining <= 2 ? 0.2 : 0)
-        let budget = netSelfTestFast
+        let budget = selfTestFastActive
             ? Double.random(in: 0.12...0.3)
             : min(2.5, max(1.2,
                 1.05 + complexity * 0.9 + Double.random(in: 0...0.25)))
@@ -1111,7 +1147,7 @@ final class GameViewModel: ObservableObject {
         // 稍停留让最后一手看清，再弹结算（网页版延时 650ms）
         let token = gameToken
         DispatchQueue.main.asyncAfter(
-            deadline: .now() + (netSelfTestFast ? 0.25 : 0.65)) {
+            deadline: .now() + (selfTestFastActive ? 0.25 : 0.65)) {
             [weak self] in
             guard let self = self, self.gameToken == token else { return }
             self.phase = .settlement
@@ -1564,7 +1600,11 @@ extension GameViewModel {
 
     /// 房主开局：真人座位用昵称/头像，空位 AI 补位（名字按座位池随机）。
     func startLanGame(mode: GameMode, humanNames: [Int: String],
-                      humanAvatars: [Int: String]) {
+                      humanAvatars: [Int: String],
+                      selfTestFast: Bool = false) {
+        // 普通联机开局一律不用自测加速（v2.1.1 防残留）
+        netSelfTestFast = selfTestFast
+        cancelPendingGuestSnapshot()
         netRole = .host
         netHumanSeats = Set(humanNames.keys)
         netTrusteeSeats = []
@@ -1598,6 +1638,8 @@ extension GameViewModel {
     }
 
     func netReset() {
+        netSelfTestFast = false
+        cancelPendingGuestSnapshot()
         netRole = .none
         netHumanSeats = []
         netTrusteeSeats = []
@@ -1749,7 +1791,77 @@ extension GameViewModel {
 
     // MARK: 客人：应用快照（座位旋转到自己在底部）
 
-    func applyNetSnapshot(_ snap: NetSnapshot) {
+    private func cancelPendingGuestSnapshot() {
+        guestDealWork?.cancel()
+        guestDealWork = nil
+        pendingGuestSnapshot = nil
+    }
+
+    /// 客人本地发牌动画播完后应用暂存快照。
+    private func schedulePendingGuestSnapshot() {
+        guestDealWork?.cancel()
+        guard let pending = pendingGuestSnapshot else { return }
+        let seq = pending.dealSeq
+        let remain = max(0.01, DealTiming.total
+            - Date().timeIntervalSince(dealStartedAt))
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self,
+                  let snap = self.pendingGuestSnapshot,
+                  snap.dealSeq == seq else { return }
+            self.pendingGuestSnapshot = nil
+            self.guestDealWork = nil
+            self.applyNetSnapshot(snap, bypassDealHold: true)
+        }
+        guestDealWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + remain,
+                                      execute: work)
+    }
+
+    func applyNetSnapshot(_ snap: NetSnapshot,
+                          bypassDealHold: Bool = false) {
+        if !bypassDealHold {
+            let elapsed = Date().timeIntervalSince(dealStartedAt)
+            let localDealRunning = phase == .dealing
+                && snap.dealSeq == guestDealSeq
+                && elapsed < DealTiming.total - 0.02
+            if localDealRunning && snap.phase != "dealing" {
+                // 主机已进贡/开打，但客人动画还没播完：暂存
+                // 最新快照，动画播满再应用（v2.1.1 同步等待）。
+                pendingGuestSnapshot = snap
+                schedulePendingGuestSnapshot()
+                return
+            }
+            if snap.dealSeq != guestDealSeq && snap.phase != "dealing" {
+                // 没收到 dealing 快照就直接收到新局 playing/
+                // tribute（丢包/重连恰逢开局）：若确是刚发完
+                // 的新局（四家接近 27 张、无人走完），先在
+                // 本地完整播一遍发牌动画，再应用该快照；
+                // 中途重连（已打多手）不重播，直接同步。
+                let freshDeal = snap.finished.isEmpty
+                    && snap.counts.allSatisfy { $0 >= 21 }
+                    && snap.handIds.count >= 21
+                if freshDeal {
+                    var dealingSnap = snap
+                    dealingSnap.phase = "dealing"
+                    dealingSnap.tablePlays = []
+                    dealingSnap.lastPlaySeat = -1
+                    dealingSnap.lastPlayIds = []
+                    dealingSnap.event = nil
+                    dealingSnap.voices = []
+                    dealingSnap.settlement = nil
+                    dealingSnap.aiThinkingSeat = -1
+                    dealingSnap.countdown = 15
+                    dealingSnap.message = "发牌中…"
+                    applyNetSnapshot(dealingSnap, bypassDealHold: true)
+                    pendingGuestSnapshot = snap
+                    schedulePendingGuestSnapshot()
+                    return
+                }
+            }
+            if snap.phase == "dealing" {
+                cancelPendingGuestSnapshot()
+            }
+        }
         netRole = .guest
         netMySeat = snap.yourSeat
         let r = snap.yourSeat

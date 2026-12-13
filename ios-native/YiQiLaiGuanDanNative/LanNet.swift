@@ -539,14 +539,15 @@ final class LanManager: ObservableObject {
         guard isHost, !inGame, let vm = vm else { return }
         inGame = true
         // 自测时大厅保持打开看进度，普通开局关大厅进牌桌
-        showLobby = vm.netSelfTestFast
+        showLobby = selfTestRunning
         publishLobby()
         var names: [Int: String] = [:]
         var avatars: [Int: String] = [:]
         for (seat, name) in seatNames { names[seat] = name }
         for (seat, av) in seatAvatars { avatars[seat] = av }
         vm.startLanGame(mode: mode, humanNames: names,
-                        humanAvatars: avatars)
+                        humanAvatars: avatars,
+                        selfTestFast: selfTestRunning)
     }
 
     /// 主机广播快照给所有客人（GameViewModel 状态变化时调用）。
@@ -756,6 +757,14 @@ final class LanManager: ObservableObject {
     }
 
     func leaveRoom() {
+        // 中途离开自测/房间必须清自测加速（v2.1.1），
+        // 不能残留影响之后所有模式的发牌动画。
+        if selfTestRunning {
+            selfTest?.cancel()
+            selfTestRunning = false
+            selfTest = nil
+        }
+        vm?.netSelfTestFast = false
         if isHost {
             endRoomAsHost()
             statusText = "房间已解散"
@@ -1078,6 +1087,14 @@ final class LanSelfTest {
                 c.send(NetMsg(type: "pass"))
             }
         }
+    }
+
+    /// 用户中途离开：关虚拟客户端并失效，避免自测加速残留。
+    func cancel() {
+        finished = true
+        for c in clients { c.close() }
+        clients = []
+        vm?.netSelfTestFast = false
     }
 
     private func finish(ok: Bool, reason: String) {
