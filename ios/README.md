@@ -13,3 +13,5 @@ XcodeGen，跨目录引用 `../ios-native/` 的全原生源码打包未签名 IP
 <!-- rebuild trigger 2 -->
 
 <!-- rebuild trigger 3 -->
+
+<!-- rebuild trigger 4: right-side peek instant + lighter trustee dim -->

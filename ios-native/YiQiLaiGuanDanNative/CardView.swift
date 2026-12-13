@@ -218,9 +218,11 @@ struct CardView: View, Equatable {
                      selected: selected,
                      levelBadge: badge,
                      flat: flat)
-            .saturation(dimmed ? 0.22 : 1.0)
-            .brightness(dimmed ? -0.20 : 0)
-            .contrast(dimmed ? 0.92 : 1.0)
+            // 托管只轻微变暗：饱和接近正常、亮度小幅下调，
+            // 不再重度置灰——重度置灰时整排牌顶对齐看起来
+            // 像一条灰色覆盖带（Hayden 截图反馈）
+            .saturation(dimmed ? 0.78 : 1.0)
+            .brightness(dimmed ? -0.07 : 0)
     }
 }
 

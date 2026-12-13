@@ -109,17 +109,17 @@ struct TableView: View {
                     // 气泡锚点（v2.0.18 避让）：对家气泡移到徽章右下
                     // 空位，不再压右上角按钮排；自己气泡右移给倒计时
                     // 圆环让位；左右家气泡在徽章上方、倒计时上方。
-                    bubbleView(seat: 2).position(x: w / 2 + 122, y: 84).zIndex(45)
-                    bubbleView(seat: 1).position(x: margin + 140, y: h * 0.34 - 44).zIndex(45)
-                    bubbleView(seat: 3).position(x: w - margin - 140, y: h * 0.34 - 44).zIndex(45)
-                    bubbleView(seat: 0).position(x: margin + 118, y: handTop - 22).zIndex(45)
+                    bubbleView(seat: 2).position(x: w / 2 + 122, y: 84).allowsHitTesting(false).zIndex(45)
+                    bubbleView(seat: 1).position(x: margin + 140, y: h * 0.34 - 44).allowsHitTesting(false).zIndex(45)
+                    bubbleView(seat: 3).position(x: w - margin - 140, y: h * 0.34 - 44).allowsHitTesting(false).zIndex(45)
+                    bubbleView(seat: 0).position(x: margin + 118, y: handTop - 22).allowsHitTesting(false).zIndex(45)
 
-                    playedZone(seat: 2).position(x: w / 2, y: h * 0.31).zIndex(10)
-                    playedZone(seat: 1).position(x: w * 0.29, y: h * 0.38).zIndex(10)
-                    playedZone(seat: 3).position(x: w * 0.71, y: h * 0.38).zIndex(10)
+                    playedZone(seat: 2).position(x: w / 2, y: h * 0.31).allowsHitTesting(false).zIndex(10)
+                    playedZone(seat: 1).position(x: w * 0.29, y: h * 0.38).allowsHitTesting(false).zIndex(10)
+                    playedZone(seat: 3).position(x: w * 0.71, y: h * 0.38).allowsHitTesting(false).zIndex(10)
                     // 自己出牌区下移（v2.0.18）：与中央消息气泡拉开，
                     // 不再被提示气泡压住牌面/「不出」胶囊
-                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 50).zIndex(10)
+                    playedZone(seat: 0).position(x: w / 2 + 16, y: handTop - 50).allowsHitTesting(false).zIndex(10)
                 }
 
                 if !vm.message.isEmpty && vm.phase != .dealing {
@@ -133,6 +133,7 @@ struct TableView: View {
                         .position(x: landscape ? 2 + 160 + 4 + 88
                                                : 2 + 112,
                                   y: landscape ? 62 : 124)
+                        .allowsHitTesting(false)
                         .zIndex(80)
                 }
 
@@ -300,14 +301,18 @@ struct TableView: View {
                 // 牌面/底栏区域除外，短点动作仍走原空白手势。
                 PeekTouchOverlay(
                     excluded: [
-                        CGRect(x: w - 340, y: 0, width: 340, height: 64),
+                        // 排除区只贴按钮本身（右侧空白延迟修复）：
+                        // 此前右上 340×64、手牌全宽排除，右侧按钮
+                        // 下方/手牌两端空白按下不走 UIKit 即时
+                        // 监听、回落 SwiftUI 手势竞技，明显延迟
+                        CGRect(x: w - 330, y: 0, width: 330, height: 50),
                         CGRect(x: 0, y: h - bottomBarH - 6,
                                width: w, height: bottomBarH + 6),
-                        CGRect(x: actionDefault.x - 230,
-                               y: actionDefault.y - 42,
-                               width: 460, height: 84),
-                        CGRect(x: 0, y: handTop + 34,
-                               width: w, height: handH + 60)
+                        CGRect(x: actionDefault.x - 210,
+                               y: actionDefault.y - 32,
+                               width: 420, height: 64),
+                        CGRect(x: w * 0.05, y: handTop + 40,
+                               width: w * 0.90, height: handH + 40)
                     ],
                     onPress: { peekVisual(true) },
                     onRelease: { peekVisual(false) })
@@ -2042,7 +2047,7 @@ private struct PeekTouchOverlay: UIViewRepresentable {
         var onPress: () -> Void = {}
         var onRelease: () -> Void = {}
         private weak var hostView: UIView?
-        private var recognizer: UILongPressGestureRecognizer?
+        private var recognizer: PeekPressRecognizer?
         private var active = false
 
         func attach(to view: UIView, excluded: [CGRect],
@@ -2058,10 +2063,11 @@ private struct PeekTouchOverlay: UIViewRepresentable {
         func ensureAttached(to view: UIView) {
             hostView = view
             guard recognizer == nil, let window = view.window else { return }
-            let r = UILongPressGestureRecognizer(
+            // 自定义识别器 touchesBegan 即回调：UILongPress
+            // 即使 minimumPressDuration=0 在部分区域仍要等
+            // 手势竞技判定，右侧空白按下有明显延迟
+            let r = PeekPressRecognizer(
                 target: self, action: #selector(handle(_:)))
-            r.minimumPressDuration = 0
-            r.allowableMovement = .greatestFiniteMagnitude
             r.cancelsTouchesInView = false
             r.delaysTouchesBegan = false
             r.delaysTouchesEnded = false
@@ -2076,7 +2082,7 @@ private struct PeekTouchOverlay: UIViewRepresentable {
             if active { active = false; onRelease() }
         }
 
-        @objc private func handle(_ r: UILongPressGestureRecognizer) {
+        @objc private func handle(_ r: PeekPressRecognizer) {
             switch r.state {
             case .began:
                 guard let host = hostView else { return }
@@ -2095,5 +2101,27 @@ private struct PeekTouchOverlay: UIViewRepresentable {
             _ gestureRecognizer: UIGestureRecognizer,
             shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
         ) -> Bool { true }
+    }
+}
+
+
+/// 按下瞬间即 began 的识别器：不做长按/移动判定，
+/// touchesBegan 直接进 began，松开/取消进 ended/cancelled。
+private final class PeekPressRecognizer: UIGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if state == .possible { state = .began }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        if state == .began { state = .changed }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        state = .ended
+    }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        state = .cancelled
     }
 }

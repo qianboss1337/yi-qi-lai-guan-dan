@@ -33,9 +33,9 @@ class Settings(ctx: Context) {
     var vib by mutableIntStateOf(if (p.getBoolean("vib", true)) 1 else 0)
     var fps by mutableIntStateOf(if (p.getBoolean("fps", false)) 1 else 0)
     var scale by mutableIntStateOf(p.getInt("scale", 100))
-    var tableBg: String = p.getString("tableBg", "square1") ?: "square1"
-    var nickname: String = p.getString("nickname", "") ?: ""
-    var seenAnnouncement: String = p.getString("seenAnnouncement", "") ?: ""
+    var tableBg: String by mutableStateOf(p.getString("tableBg", "square1") ?: "square1")
+    var nickname: String by mutableStateOf(p.getString("nickname", "") ?: "")
+    var seenAnnouncement: String by mutableStateOf(p.getString("seenAnnouncement", "") ?: "")
     fun save() {
         p.edit().putBoolean("bgm", bgm == 1).putBoolean("sfx", sfx == 1)
             .putBoolean("vib", vib == 1).putBoolean("fps", fps == 1)
@@ -77,39 +77,44 @@ class Game(ctx: Context) {
     // 此前是普通 var，startGame 改了 screen 但 App 没读 tick、
     // 不触发重组，画面停在首页只有对局声音
     var screen by mutableStateOf(Screen.HOME)
-    var mode = GameMode.FULL
-    var phase = Phase.IDLE
-    var hands: List<List<Card>> = listOf(emptyList(), emptyList(), emptyList(), emptyList())
-    var selected: Set<Int> = emptySet()
-    var currentSeat = 0
-    var lastPlay: PlayRecord? = null
-    var tablePlays: Map<Int, PlayRecord> = emptyMap()
-    var message = ""
-    var names = listOf("你", "大壮", "阿哲", "小花")
-    var avatars = listOf("AvatarSelf", "AvatarMale1", "AvatarMale2", "AvatarFemale1")
-    var teamLevelIdx = listOf(0, 0)
-    var roundLevel = 2
-    var finished: List<Int> = emptyList()
-    var countdown = 15
-    var trustee = false
-    var noBeat = false
-    var aiThinkingSeat = -1
-    var tributeNote = ""
-    var settlementTitle = ""; var settlementText = ""
-    var matchOver = false
-    var fx: FxEvent? = null
-    var bubble: Map<Int, String> = emptyMap()
-    var grouped = false
-    var groupedGroups: List<List<Card>> = emptyList()
-    var dealStartedAt = 0L
-    var dealCounts = listOf(0, 0, 0, 0)
-    var firstMarkSeat = -1
+    // 全部对局状态必须是 Compose 状态：强跳过模式下子组件
+    // （SeatBadge/HandArea/BottomBar）参数是同一 Game 实例会被
+    // 跳过重组，普通 var 变化不刷新——表现为座位牌数×0、
+    // 手牌不显示、托管/一键理点了没反应（截图实测）
+    var mode by mutableStateOf(GameMode.FULL)
+    var phase by mutableStateOf(Phase.IDLE)
+    var hands: List<List<Card>> by mutableStateOf(listOf(emptyList(), emptyList(), emptyList(), emptyList()))
+    var selected: Set<Int> by mutableStateOf(emptySet())
+    var currentSeat by mutableStateOf(0)
+    var lastPlay: PlayRecord? by mutableStateOf(null)
+    var tablePlays: Map<Int, PlayRecord> by mutableStateOf(emptyMap())
+    var message by mutableStateOf("")
+    var names by mutableStateOf(listOf("你", "大壮", "阿哲", "小花"))
+    var avatars by mutableStateOf(listOf("AvatarSelf", "AvatarMale1", "AvatarMale2", "AvatarFemale1"))
+    var teamLevelIdx by mutableStateOf(listOf(0, 0))
+    var roundLevel by mutableStateOf(2)
+    var finished: List<Int> by mutableStateOf(emptyList())
+    var countdown by mutableStateOf(15)
+    var trustee by mutableStateOf(false)
+    var noBeat by mutableStateOf(false)
+    var aiThinkingSeat by mutableStateOf(-1)
+    var tributeNote by mutableStateOf("")
+    var settlementTitle by mutableStateOf("")
+    var settlementText by mutableStateOf("")
+    var matchOver by mutableStateOf(false)
+    var fx: FxEvent? by mutableStateOf(null)
+    var bubble: Map<Int, String> by mutableStateOf(emptyMap())
+    var grouped by mutableStateOf(false)
+    var groupedGroups: List<List<Card>> by mutableStateOf(emptyList())
+    var dealStartedAt by mutableStateOf(0L)
+    var dealCounts by mutableStateOf(listOf(0, 0, 0, 0))
+    var firstMarkSeat by mutableStateOf(-1)
 
-    var netRole = NetRole.NONE
-    var netHumanSeats: Set<Int> = emptySet()
-    var netTrusteeSeats: Set<Int> = emptySet()
-    var netMySeat = 0
-    var selfTestFast = false
+    var netRole by mutableStateOf(NetRole.NONE)
+    var netHumanSeats: Set<Int> by mutableStateOf(emptySet())
+    var netTrusteeSeats: Set<Int> by mutableStateOf(emptySet())
+    var netMySeat by mutableStateOf(0)
+    var selfTestFast by mutableStateOf(false)
     var lan: LanManager? = null
     var onNetBroadcast: (() -> Unit)? = null
     /** 离房/解散/回首页时通知大厅层复位 hosting/started 等状态（v1.0.1）。 */

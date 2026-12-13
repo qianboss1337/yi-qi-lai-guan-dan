@@ -150,7 +150,7 @@ fun CardFace(
         }
         // 单张牌自身变暗：压暗层按牌面圆角裁切（Box 已 clip），
         // 不套整条矩形覆盖带（托管/无牌可管/看对家牌）
-        if (dimmed) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.38f)))
+        if (dimmed) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.14f))) // 托管只轻微变暗，不成覆盖带
         if (levelBadge != null) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding((width * 0.05f).dp)
