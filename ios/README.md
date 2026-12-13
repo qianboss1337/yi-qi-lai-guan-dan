@@ -9,3 +9,5 @@ XcodeGen，跨目录引用 `../ios-native/` 的全原生源码打包未签名 IP
 `ios-shell-backup/`，需要回退时把那里的文件拷回本目录即可。
 
 <!-- rebuild trigger: trustee dim per-card + instant peek -->
+
+<!-- rebuild trigger 2 -->
