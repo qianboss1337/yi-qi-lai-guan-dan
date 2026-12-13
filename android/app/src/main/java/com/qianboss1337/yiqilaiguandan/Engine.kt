@@ -14,9 +14,12 @@ package com.qianboss1337.yiqilaiguandan
 //    pairSeq（连对 6 张）/trioSeq（钢板 6 张）/bomb（4 张以上同点，
 //    bombPower=张数）/sflush（同花顺，bombPower=5.5，逢人配补齐的
 //    顺子只要其余牌同花也算同花顺）/jokerBomb（天王炸，bombPower=100）；
-//  · 顺子/连对/钢板的主牌 main 按 seqInfo/straightInfo 逻辑：
-//    A2345 的 main=5、A23 连对 main=3、A2 钢板 main=2，且 main 恰为
-//    级牌点数时经 rankStrength 放大为 90；
+//  · 顺子/连对/钢板/同花顺等序列牌型的主牌 main 按自然点数计
+//    （A2345 的 main=5、A23 连对 main=3、A2 钢板 main=2），
+//    即使顶张恰为级牌也不放大为 90（v1.0.1 规则修正，与 iOS 同步）；
+//  · 三带二可以带王对（三张 + 两张相同王）；
+//  · 逢人配有多种解释时取 main 最大的一种（如 88+44+逢人配
+//    按三张 8 计、9-10-J-Q+逢人配按 9-K 顺子计）；
 //  · canBeat：炸弹类压非炸弹类，炸弹类之间先比 bombPower 再比 main，
 //    非炸弹类须同 type 同 length 再比 main。
 //
@@ -120,6 +123,16 @@ object Rules {
             return Combo(ComboType.jokerBomb, 1000, 4, 100.0, "天王炸")
         }
 
+        // 三带二带王对：三张（逢人配可补）+ 两张相同王（v1.0.1）
+        if (n == 5 && jokers.size == 2 && jokers[0].joker == jokers[1].joker) {
+            val trioCards = cards.filter { it.joker == 0 }
+            val trioMain = trioMainOf(trioCards, level)
+            if (trioMain != null) {
+                return Combo(ComboType.full, trioMain, 5, 0.0, "三带二")
+            }
+            return null
+        }
+
         if (jokers.isEmpty() || (n <= 3 && jokers.size == n)) {
             // 炸弹：4 张以上同点（逢人配可加入）
             if (n >= 4) {
@@ -220,28 +233,47 @@ object Rules {
         return null
     }
 
+    /** 三张牌能否组成三张（含逢人配补），返回 main 强度，否则 null。 */
+    private fun trioMainOf(cards: List<Card>, level: Int): Int? {
+        if (cards.size != 3 || cards.any { it.joker != 0 }) return null
+        val w = cards.count { it.isWild(level) }
+        val naturals = cards.filter { !it.isWild(level) }
+        if (naturals.isEmpty()) return 90
+        val rank = naturals[0].rank
+        if (naturals.any { it.rank != rank }) return null
+        if (naturals.size + w != 3) return null
+        return rankStrength(rank, level)
+    }
+
     /**
      * 三带二的主牌（三张那组点数的强度），不成型返回 null。
-     * 候选顺序与网页版一致：ranks 升序，级牌点数（若可用逢人配凑）
-     * 追加在最后；先命中的三张组决定 main（例如 88+44+逢人配时
-     * 先命中三张组为 4，main=4）。
+     * 逢人配歧义取 main 最大解释（v1.0.1）：88+44+逢人配按
+     * 三张 8 带对 4 计，main=8，不再取先命中的小解释。
+     * 对子组也可以是两张逢人配（b = -1）。
      */
     private fun fullhouseMain(
         counts: Map<Int, Int>, ranks: List<Int>, w: Int, level: Int
     ): Int? {
-        val cand = ranks.toMutableList()
-        if (w > 0 && !cand.contains(level)) cand.add(level)
-        for (a in cand) {
-            for (b in cand) {
+        val candA = ranks.toMutableList()
+        if (w > 0 && !candA.contains(level)) candA.add(level)
+        val candB = candA.toMutableList()
+        if (w >= 2) candB.add(-1) // 对子组为两张逢人配
+        var best: Int? = null
+        for (a in candA) {
+            for (b in candB) {
                 if (a == b) continue
-                val needA = maxOf(0, 3 - (counts[a] ?: 0))
-                val needB = maxOf(0, 2 - (counts[b] ?: 0))
-                val used = (counts[a] ?: 0) + (counts[b] ?: 0)
-                if (used + w != 5) continue
-                if (needA + needB == w) return rankStrength(a, level)
+                val ca = counts[a] ?: 0
+                val cb = if (b >= 0) (counts[b] ?: 0) else 0
+                if (ca > 3 || cb > 2) continue
+                if (ca + cb + w != 5) continue
+                val needA = maxOf(0, 3 - ca)
+                val needB = if (b >= 0) maxOf(0, 2 - cb) else 2
+                if (needA + needB != w) continue
+                val main = rankStrength(a, level)
+                if (best == null || main > best!!) best = main
             }
         }
-        return null
+        return best
     }
 
     /** 序列值 v（1...14）对应的牌面点数：1 和 14 都是 A。 */
@@ -251,7 +283,9 @@ object Rules {
 
     /**
      * 顺子判定：返回 (main, 是否同花)。窗口 s...s+4（s=1 即 A2345，
-     * main=5；s=10 即 10JQKA，main=14），main 再经 rankStrength。
+     * main=5；s=10 即 10JQKA，main=14）。序列牌型 main 按自然点数，
+     * 顶张为级牌也不放大（v1.0.1）。逢人配有多种窗口解释时取
+     * main 最大者（如 9-10-J-Q+逢人配按 9-K 计 main=13）。
      * 逢人配视为顺子本花色的牌：其余牌同花即同花顺。
      */
     private fun straightInfo(
@@ -261,6 +295,7 @@ object Rules {
         for ((_, c) in counts) {
             if (c > 1) return null
         }
+        var bestMain: Int? = null
         for (s in 1..10) {
             val vals = listOf(s, s + 1, s + 2, s + 3, s + 4)
             val faces = vals.map { faceOfVal(it) }
@@ -277,25 +312,28 @@ object Rules {
             if (present + w != 5) continue
             val topVal = s + 4
             val main = if (topVal == 14) 14 else topVal   // A2345 -> 顶张 5
-            val suits = mutableSetOf<Int>()
-            for (c in cards) {
-                if (!c.isWild(level)) suits.add(c.suit)
-            }
-            val flush = suits.size <= 1
-            return Pair(rankStrength(main, level), flush)
+            if (bestMain == null || main > bestMain!!) bestMain = main
         }
-        return null
+        val main = bestMain ?: return null
+        val suits = mutableSetOf<Int>()
+        for (c in cards) {
+            if (!c.isWild(level)) suits.add(c.suit)
+        }
+        val flush = suits.size <= 1
+        return Pair(main, flush)
     }
 
     /**
      * 连对（groups=3, each=2）/ 钢板（groups=2, each=3）判定，
-     * 返回 main 强度。A 低序列（A23 连对 / A2 钢板）的 main 取
-     * 最高的非 A 序列值，再经 rankStrength。
+     * 返回 main（自然点数，顶张为级牌不放大，v1.0.1）。
+     * A 低序列（A23 连对 / A2 钢板）的 main 取最高的非 A 序列值。
+     * 逢人配歧义取 main 最大窗口。
      */
     private fun seqInfo(
         counts: Map<Int, Int>, ranks: List<Int>, w: Int,
         groups: Int, each: Int, level: Int
     ): Int? {
+        var best: Int? = null
         var s = 1
         while (s <= 15 - groups) {
             val vals = mutableListOf<Int>()
@@ -325,11 +363,11 @@ object Rules {
                 val topVal = s + groups - 1
                 val topFace = faceOfVal(topVal)
                 val mr = if (s == 1 && topVal <= 5) topVal else topFace
-                return rankStrength(mr, level)
+                if (best == null || mr > best!!) best = mr
             }
             s += 1
         }
-        return null
+        return best
     }
 
     /** info 能否压过桌面上的一手 last（last 为 null 表示领出，恒可）。 */
@@ -493,6 +531,11 @@ object AI {
             if (cs.size == 1 && wilds.isNotEmpty()) pairParts.add(Part(r, cs.toList(), 1))
         }
         if (wilds.size >= 2) pairParts.add(Part(-1, emptyList(), 2))
+        // 三带二可带王对（v1.0.1）：对子组为两张相同王
+        for (j in listOf(1, 2)) {
+            val js = jokers.filter { it.joker == j }
+            if (js.size >= 2) pairParts.add(Part(-10 - j, js.take(2), 0))
+        }
         for (t in trioParts) {
             for (p in pairParts) {
                 if (t.rank == p.rank) continue
@@ -856,13 +899,14 @@ object AI {
         fun faceOfVal(v: Int): Int = if (v == 1 || v == 14) 14 else v
 
         // 序列类（顺子/同花顺 groups=5,each=1；连对 3×2；钢板 2×3）：
-        // 找与 analyze 相同口径的第一个匹配窗口，逐点摆牌，
-        // 缺口位置放逢人配。
+        // 与 analyze 相同口径取 main 最大（窗口最大）的匹配窗口，
+        // 逐点摆牌，缺口位置放逢人配（v1.0.1 歧义取最大解释）。
         fun sequence(groups: Int, each: Int): List<Card>? {
             val counts = mutableMapOf<Int, Int>()
             for (c in naturals) {
                 if (c.joker == 0) counts[c.rank] = (counts[c.rank] ?: 0) + 1
             }
+            var best: List<Card>? = null
             var s = 1
             while (s <= 15 - groups) {
                 val faces = (0 until groups).map { faceOfVal(s + it) }
@@ -884,6 +928,7 @@ object AI {
                 if (ok && used + wilds.size == groups * each &&
                     need == wilds.size
                 ) {
+                    // 窗口 s 越大 main 越大，后命中的覆盖先命中的
                     val out = mutableListOf<Card>()
                     var wi = 0
                     for (f in faces) {
@@ -893,11 +938,11 @@ object AI {
                             out.add(wilds[wi]); wi += 1
                         }
                     }
-                    return out
+                    best = out
                 }
                 s += 1
             }
-            return null
+            return best
         }
 
         val ordered: List<Card>? = when (info.type) {
@@ -906,52 +951,60 @@ object AI {
             ComboType.trioSeq -> sequence(groups = 2, each = 3)
             ComboType.full -> {
                 // 三张组在前、对子组在后；逢人配跟在所代表的组后面。
-                val counts = mutableMapOf<Int, Int>()
-                for (c in naturals) {
-                    if (c.joker == 0) counts[c.rank] = (counts[c.rank] ?: 0) + 1
-                }
-                val ranks = counts.keys.sorted()
-                val candA = ranks.toMutableList()
-                if (wilds.isNotEmpty() && !candA.contains(level)) candA.add(level)
-                val candB = candA.toMutableList()
-                if (wilds.size >= 2) candB.add(-1)  // 对子组是两张逢人配
-                // best = (score, a, b, needA)
-                var best: IntArray? = null
-                var bestScore: List<Int>? = null
-                for (a in candA) {
-                    for (b in candB) {
-                        if (a == b) continue
-                        val ca = counts[a] ?: 0
-                        val cb = if (b >= 0) (counts[b] ?: 0) else 0
-                        if (ca > 3 || cb > 2) continue
-                        if (ca + cb + wilds.size != 5) continue
-                        val needA = maxOf(0, 3 - ca)
-                        val needB = if (b >= 0) maxOf(0, 2 - cb) else 2
-                        if (needA + needB != wilds.size) continue
-                        // 自然牌多的组当三张组（与 main 口径一致），
-                        // 再比三张组强度
-                        val score = listOf(ca, Rules.rankStrength(a, level), cb)
-                        val cur = bestScore
-                        if (cur == null ||
-                            (!lexicographicallyPrecedes(score, cur) && score != cur)
-                        ) {
-                            bestScore = score
-                            best = intArrayOf(a, b, needA)
+                // 带王对时王对即对子组，摆在三张组之后（v1.0.1）。
+                val jokerPair = naturals.filter { it.joker != 0 }
+                if (jokerPair.size == 2) {
+                    val trioCards = cards.filter { it.joker == 0 }
+                    val trioNaturals = bySuit(trioCards.filter { !it.isWild(level) })
+                    trioNaturals + wilds + jokerPair
+                } else {
+                    val counts = mutableMapOf<Int, Int>()
+                    for (c in naturals) {
+                        if (c.joker == 0) counts[c.rank] = (counts[c.rank] ?: 0) + 1
+                    }
+                    val ranks = counts.keys.sorted()
+                    val candA = ranks.toMutableList()
+                    if (wilds.isNotEmpty() && !candA.contains(level)) candA.add(level)
+                    val candB = candA.toMutableList()
+                    if (wilds.size >= 2) candB.add(-1)  // 对子组是两张逢人配
+                    // best = (score, a, b, needA)
+                    var best: IntArray? = null
+                    var bestScore: List<Int>? = null
+                    for (a in candA) {
+                        for (b in candB) {
+                            if (a == b) continue
+                            val ca = counts[a] ?: 0
+                            val cb = if (b >= 0) (counts[b] ?: 0) else 0
+                            if (ca > 3 || cb > 2) continue
+                            if (ca + cb + wilds.size != 5) continue
+                            val needA = maxOf(0, 3 - ca)
+                            val needB = if (b >= 0) maxOf(0, 2 - cb) else 2
+                            if (needA + needB != wilds.size) continue
+                            // 与 analyze 一致：歧义取 main 最大解释，
+                            // 再比自然牌张数（v1.0.1）
+                            val score = listOf(Rules.rankStrength(a, level), ca, cb)
+                            val cur = bestScore
+                            if (cur == null ||
+                                (!lexicographicallyPrecedes(score, cur) && score != cur)
+                            ) {
+                                bestScore = score
+                                best = intArrayOf(a, b, needA)
+                            }
                         }
                     }
-                }
-                val picked = best
-                if (picked != null) {
-                    val out = mutableListOf<Card>()
-                    out.addAll(bySuit(naturals.filter { it.rank == picked[0] }))
-                    out.addAll(wilds.take(picked[2]))
-                    if (picked[1] >= 0) {
-                        out.addAll(bySuit(naturals.filter { it.rank == picked[1] }))
+                    val picked = best
+                    if (picked != null) {
+                        val out = mutableListOf<Card>()
+                        out.addAll(bySuit(naturals.filter { it.rank == picked[0] && it.joker == 0 }))
+                        out.addAll(wilds.take(picked[2]))
+                        if (picked[1] >= 0) {
+                            out.addAll(bySuit(naturals.filter { it.rank == picked[1] && it.joker == 0 }))
+                        }
+                        out.addAll(wilds.drop(picked[2]))
+                        out
+                    } else {
+                        null
                     }
-                    out.addAll(wilds.drop(picked[2]))
-                    out
-                } else {
-                    null
                 }
             }
             ComboType.jokerBomb -> cards.sortedWith { a, b ->

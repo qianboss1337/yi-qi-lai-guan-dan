@@ -3,8 +3,9 @@
 """「一起来掼蛋」规则引擎 Python 镜像测试。
 
 把 Engine.swift 中 Rules.analyze / canBeat / strength / rankStrength
-用 Python 等价实现（与 Swift 同逻辑、同候选顺序），在 Linux 上验证
-牌型判定细节。运行：python3 test_engine.py
+用 Python 等价实现（与 Swift 同逻辑），在 Linux 上验证牌型判定
+细节。v2.1.7：序列牌型 main 按自然点数、逢人配歧义取最大、
+三带二可带王对。运行：python3 test_engine.py
 """
 
 # ---- 镜像实现（与 Engine.swift Rules 一一对应） ----
@@ -32,27 +33,48 @@ def face_of_val(v):
     return 14 if v in (1, 14) else v
 
 
-def fullhouse_main(counts, ranks, w, level):
+def fullhouse_main(counts, ranks, w, level, joker_pair=False):
+    # v2.1.7：枚举全部解释取 main 最大（88+44+逢人配=88844）；
+    # joker_pair 时对子组为王对，三张组由其余 3 张组成。
     cand = list(ranks)
     if w > 0 and level not in cand:
         cand.append(level)
+    best = None
     for a in cand:
+        ca = counts.get(a, 0)
+        if ca > 3:
+            continue
+        need_a = max(0, 3 - ca)
+        if joker_pair:
+            if sum(counts.values()) + w != 3:
+                continue
+            if need_a == w:
+                m = rank_strength(a, level)
+                best = m if best is None else max(best, m)
+            continue
         for b in cand:
             if a == b:
                 continue
-            need_a = max(0, 3 - counts.get(a, 0))
-            need_b = max(0, 2 - counts.get(b, 0))
-            used = counts.get(a, 0) + counts.get(b, 0)
-            if used + w != 5:
+            cb = counts.get(b, 0)
+            if cb > 2:
+                continue
+            need_b = max(0, 2 - cb)
+            if ca + cb + w != 5:
                 continue
             if need_a + need_b == w:
-                return rank_strength(a, level)
-    return None
+                m = rank_strength(a, level)
+                best = m if best is None else max(best, m)
+    return best
 
 
 def straight_info(counts, ranks, w, cards, level):
+    # v2.1.7：main 按自然点数不放大；逢人配歧义枚举全部窗口
+    # 取最大（3456+逢人配=34567 main=7），同花顺优先。
     if any(c > 1 for c in counts.values()):
         return None
+    suits = {c[1] for c in cards if not is_wild(c, level)}
+    flush = len(suits) <= 1
+    best = None
     for s in range(1, 11):
         faces = [face_of_val(s + i) for i in range(5)]
         present = 0
@@ -66,12 +88,15 @@ def straight_info(counts, ranks, w, cards, level):
             continue
         top = s + 4
         main = 14 if top == 14 else top
-        suits = {c[1] for c in cards if not is_wild(c, level)}
-        return (rank_strength(main, level), len(suits) <= 1)
-    return None
+        cand = (main, flush)
+        if best is None or (cand[1], cand[0]) > (best[1], best[0]):
+            best = cand
+    return best
 
 
 def seq_info(counts, ranks, w, groups, each, level):
+    # v2.1.7：main 按自然点数；多窗口取最大。
+    best = None
     s = 1
     while s <= 15 - groups:
         faces = [face_of_val(s + i) for i in range(groups)]
@@ -88,9 +113,9 @@ def seq_info(counts, ranks, w, groups, each, level):
         if ok and used + w == groups * each and need == w:
             top_val = s + groups - 1
             mr = top_val if (s == 1 and top_val <= 5) else face_of_val(top_val)
-            return rank_strength(mr, level)
+            best = mr if best is None else max(best, mr)
         s += 1
-    return None
+    return best
 
 
 def analyze(cards, level):
@@ -110,8 +135,10 @@ def analyze(cards, level):
 
     if n == 4 and len(jokers) == 4:
         return ("jokerBomb", 1000, 4, 100)
-    if not jokers or (n <= 3 and len(jokers) == n):
-        if n >= 4:
+    if (not jokers or (n <= 3 and len(jokers) == n)
+            or (n == 5 and len(jokers) == 2
+                and jokers[0][2] == jokers[1][2])):
+        if n >= 4 and not jokers:  # 888+双王是三带二非5炸
             if len(ranks) == 1:
                 return ("bomb", rank_strength(ranks[0], level), n, n)
             if not ranks:
@@ -138,11 +165,13 @@ def analyze(cards, level):
                     return ("trio", rank_strength(tr[0], level), 3, 0)
             if len(ranks) == 1 and w == 2:
                 return ("trio", rank_strength(ranks[0], level), 3, 0)
-        if n == 5 and not jokers:
-            fh = fullhouse_main(counts, ranks, w, level)
+        if n == 5:
+            fh = fullhouse_main(counts, ranks, w, level,
+                                joker_pair=len(jokers) == 2)
             if fh is not None:
                 return ("full", fh, 5, 0)
-            st = straight_info(counts, ranks, w, cards, level)
+            st = (straight_info(counts, ranks, w, cards, level)
+                  if not jokers else None)
             if st:
                 if st[1]:
                     return ("sflush", st[0], 5, 5.5)
@@ -236,13 +265,19 @@ eq([C(2, 0), C(2, 2), C(2, 3)], L, ("trio", 90, 3, 0), "三张级牌")
 
 # 三带二
 eq([C(8), C(8, 2), C(8, 3), C(4), C(4, 2)], L, ("full", 8, 5, 0), "三带二 88844")
-# 88+44+逢人配：网页版候选按点数升序先命中三张组=4，main=4（照抄网页版）
-eq([C(8), C(8, 2), W, C(4), C(4, 2)], L, ("full", 4, 5, 0), "逢人配补三带二（main取小点）")
+# 88+44+逢人配：v2.1.7 歧义取最大，作 88844，main=8
+eq([C(8), C(8, 2), W, C(4), C(4, 2)], L, ("full", 8, 5, 0), "逢人配补三带二（main取大点）")
 eq([C(8), C(8, 2), C(8, 3), C(4), W], L, ("full", 8, 5, 0), "逢人配补三带二的对子组")
 eq([C(8), C(8, 2), C(8, 3), W, C(2, 1)], L, ("bomb", 8, 5, 5), "888+两逢人配是5张炸弹非三带二")
 eq([C(2, 0), C(2, 2), C(2, 3), C(4), C(4, 2)], L, ("full", 90, 5, 0), "级牌三带二 main=90")
-# 33+55+逢人配：候选按点数升序，三张组取 3
-eq([C(3), C(3, 2), C(5), C(5, 2), W], L, ("full", 3, 5, 0), "双对+逢人配三带二 main 取小点")
+# 33+55+逢人配：v2.1.7 三张组取大点 5
+eq([C(3), C(3, 2), C(5), C(5, 2), W], L, ("full", 5, 5, 0), "双对+逢人配三带二 main 取大点")
+# 三带二带王对（v2.1.7）
+eq([C(8), C(8, 2), C(8, 3), DW, DW], L, ("full", 8, 5, 0), "888+双大王三带二")
+eq([C(8), C(8, 2), C(8, 3), XW, XW], L, ("full", 8, 5, 0), "888+双小王三带二")
+eq([C(8), C(8, 2), W, DW, DW], L, ("full", 8, 5, 0), "88+逢人配+双大王三带二")
+eq([C(8), C(8, 2), C(8, 3), DW, XW], L, None, "大小王不能作三带二对子组")
+eq([C(8), C(8, 2), DW, DW, C(4)], L, None, "88+双王+单张不是三带二")
 
 # 顺子 / 同花顺
 eq([C(3), C(4, 2), C(5, 3), C(6), C(7, 2)], L, ("straight", 7, 5, 0), "顺子 34567")
@@ -251,13 +286,23 @@ eq([C(14), C(2, 2), C(3, 3), C(4), C(5, 2)], 7, ("straight", 5, 5, 0), "A2345 �
 eq([C(10), C(11, 2), C(12, 3), C(13), C(14, 2)], L, ("straight", 14, 5, 0), "10JQKA main=14")
 eq([C(3), C(4, 2), C(6, 3), C(7), W], L, ("straight", 7, 5, 0), "逢人配补顺子缺口")
 eq([C(3), C(4), C(6), C(7), W], L, ("sflush", 7, 5, 5.5), "逢人配补齐的同花顺")
-eq([C(3, 1), C(4, 1), C(5, 1), C(6, 1), W], L, ("sflush", 6, 5, 5.5), "红桃同花顺+逢人配")
+# 红桃3456+逢人配：v2.1.7 歧义取最大作 34567 同花顺 main=7
+eq([C(3, 1), C(4, 1), C(5, 1), C(6, 1), W], L, ("sflush", 7, 5, 5.5), "红桃同花顺+逢人配取最大")
+eq([C(3), C(4, 2), C(5, 3), C(6), W], L, ("straight", 7, 5, 0), "3456+逢人配=34567 main=7")
 # 级牌参与顺子：打 5 时 678910 的 main=10 不受影响；34567 main=7
 eq([C(6), C(7, 2), C(8, 3), C(9), C(10, 2)], 5, ("straight", 10, 5, 0), "顺子含非顶级牌")
-# 打 7 时 34567 顶张为级牌点数，main 经 rankStrength 放大为 90（网页版细节）
-eq([C(3), C(4, 2), C(5, 3), C(6), C(7, 0)], 7, ("straight", 90, 5, 0), "顺子顶张为级牌 main=90")
-# 打 5 时 A2345 main=5=级牌点数 -> 90（网页版细节）
-eq([C(14), C(2, 2), C(3, 3), C(4), C(5, 0)], 5, ("straight", 90, 5, 0), "A2345 打5 main=90")
+# 打 7 时 34567 顶张为级牌点数，main 按自然点数=7（v2.1.7，
+# 不再放大为 90），压不过 10JQKA
+eq([C(3), C(4, 2), C(5, 3), C(6), C(7, 0)], 7, ("straight", 7, 5, 0), "顺子顶张为级牌 main=自然点数")
+check(not can_beat(analyze([C(3), C(4, 2), C(5, 3), C(6), C(7, 0)], 7),
+                   analyze([C(10), C(11, 2), C(12, 3), C(13), C(14, 2)], 7)),
+      "打7时34567压不过10JQKA")
+# 打 5 时 A2345 main=5 自然点数
+eq([C(14), C(2, 2), C(3, 3), C(4), C(5, 0)], 5, ("straight", 5, 5, 0), "A2345 打5 main=5")
+# 同花顺顶张为级牌同样自然点数；单/对/炸弹保留级牌强度
+eq([C(3), C(4), C(5), C(6), C(7)], 7, ("sflush", 7, 5, 5.5), "同花顺顶张级牌 main=7")
+eq([C(7, 0)], 7, ("single", 90, 1, 0), "单张级牌仍 main=90")
+eq([C(7, 0), C(7, 2)], 7, ("pair", 90, 2, 0), "对级牌仍 main=90")
 
 # 连对 / 钢板
 eq([C(3), C(3, 2), C(4), C(4, 2), C(5), C(5, 2)], L, ("pairSeq", 5, 6, 0), "连对 334455")
@@ -268,6 +313,9 @@ eq([C(3), C(3, 2), C(3, 3), C(4), C(4, 2), C(4, 3)], L, ("trioSeq", 4, 6, 0), "�
 eq([C(14), C(14, 2), C(14, 3), C(2, 0), C(2, 2), C(2, 3)], 7, ("trioSeq", 2, 6, 0), "A2 钢板 main=2")
 eq([C(13), C(13, 2), C(13, 3), C(14), C(14, 2), C(14, 3)], L, ("trioSeq", 14, 6, 0), "KA 钢板")
 eq([C(3), C(3, 2), C(3, 3), C(4), C(4, 2), W], L, ("trioSeq", 4, 6, 0), "逢人配补钢板")
+# 连对/钢板顶张为级牌：main 自然点数（v2.1.7）
+eq([C(5), C(5, 2), C(6), C(6, 2), C(7, 0), C(7, 2)], 7, ("pairSeq", 7, 6, 0), "连对顶张级牌 main=7")
+eq([C(6), C(6, 2), C(6, 3), C(7, 0), C(7, 2), C(7, 3)], 7, ("trioSeq", 7, 6, 0), "钢板顶张级牌 main=7")
 
 # 炸弹 / 天王炸
 eq([C(6), C(6, 1), C(6, 2), C(6, 3)], L, ("bomb", 6, 4, 4), "4 张炸弹")

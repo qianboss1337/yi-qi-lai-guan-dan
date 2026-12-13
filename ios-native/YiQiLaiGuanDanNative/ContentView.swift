@@ -13,6 +13,8 @@ struct ContentView: View {
 
     @State private var seenLandscape = false
     @State private var showLaunch = true
+    // 启动兜底定时器是否已排（v2.1.7 修偶发黑屏，只排一次）
+    @State private var launchWatchdogScheduled = false
     @State private var showRules = false
     @State private var showSettings = false
     // 更新公告（v2.1.4）：首次进入首页横屏页弹出，
@@ -115,12 +117,20 @@ struct ContentView: View {
                 }
 
                 }
-                // 旋转提示：启动动画播完后只要竖屏就完整显示，
-                // 不再因见过横屏退休——方向锁定失效/被系统
-                // 方向锁挡住时也不会露出裁切的横屏布局。
-                if !showLaunch && !landscape {
+                // 旋转提示（v2.1.7 修偶发黑屏）：只要竖屏就
+                // 常驻渲染，启动动画期间被最上层动画盖住，
+                // 动画淡出时它早已在层级里且完全不透明。
+                // 旧写法等动画播完才在淡出同一动画事务里
+                // 临时插入并带 .transition(.opacity)，插入
+                // 过渡若被方向解锁/几何变化打断会卡在透明，
+                // 屏幕只剩深蓝底色、看起来像黑屏。identity
+                // 过渡+显式 opacity 保证竖屏任何状态下至少
+                // 有完整提示页；方向锁定失效/被系统方向锁
+                // 挡住时也不会露出裁切的横屏布局。
+                if !landscape {
                     RotateHintView()
-                        .transition(.opacity)
+                        .opacity(1)
+                        .transition(.identity)
                         .zIndex(20)
                 }
 
@@ -129,10 +139,7 @@ struct ContentView: View {
                 // 淡出+轻微放大露出旋转提示或横屏首页
                 if showLaunch {
                     LaunchView {
-                        AppDelegate.finishLaunch()
-                        withAnimation(.easeInOut(duration: 0.55)) {
-                            showLaunch = false
-                        }
+                        finishLaunchTransition()
                     }
                     .transition(.opacity
                         .combined(with: .scale(scale: 1.05)))
@@ -141,6 +148,10 @@ struct ContentView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onAppear {
+                // 兜底定时器（v2.1.7）：不依赖 LaunchView
+                // 自己的回调，动画时长+0.5s 后无论回调是否
+                // 触发都强制结束启动阶段
+                scheduleLaunchWatchdog()
                 // 启动动画期间锁竖屏，横屏打开也先以竖屏播动画，
                 // 播完由 finishLaunch 直接请求横屏进首页
                 if landscape && !showLaunch {
@@ -175,6 +186,43 @@ struct ContentView: View {
         .statusBarHidden(true)
     }
 
+    /// 启动动画结束的唯一出口（v2.1.7 修偶发黑屏）：
+    /// 正常播完、点按跳过、兜底定时器三条路径都走这里，
+    /// guard 保证只切换一次，后到的调用直接忽略。
+    /// 竖屏时旋转提示早已常驻在动画层下（见 body），
+    /// 淡出即露出完整提示页；横屏/动画中已转横时
+    /// finishLaunch 直接锁横屏请求进首页。
+    private func finishLaunchTransition() {
+        guard showLaunch else { return }
+        AppDelegate.finishLaunch()
+        withAnimation(.easeInOut(duration: 0.55)) {
+            showLaunch = false
+        }
+        // 淡出结束后复核一次方向：finishLaunch 的方向
+        // 通知若与淡出/几何变化竞态丢失，这里按当前
+        // 物理方向再通知一次（竖屏露出提示、横屏补锁
+        // 横屏），避免卡在方向未切换的空白状态。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            AppDelegate.reassertOrientationAfterLaunch()
+        }
+    }
+
+    /// 启动兜底定时器（v2.1.7 修偶发黑屏）：由父视图
+    /// 用 DispatchQueue 排，不绑 LaunchView 的 .task
+    /// 生命周期——动画完成回调丢失/任务被取消/视图
+    /// 重建时，动画时长+0.5s 后仍强制进入旋转提示
+    /// 或横屏首页。只排一次，正常播完/点按跳过后
+    /// 定时器到点会被 finishLaunchTransition 的
+    /// guard 忽略。
+    private func scheduleLaunchWatchdog() {
+        guard !launchWatchdogScheduled else { return }
+        launchWatchdogScheduled = true
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + LaunchView.duration + 0.5) {
+            finishLaunchTransition()
+        }
+    }
+
     /// 更新公告触发（v2.1.4）：启动动画播完、横屏、停在
     /// 首页且本版本没看过时，稍等首页稳定后弹出；规则/
     /// 设置/联机大厅开着时不抢弹（关掉回首页再检查）。
@@ -195,7 +243,9 @@ struct ContentView: View {
     }
 }
 
-/// 首次竖屏旋转提示页：转到横屏后消失，之后再转回竖屏不再显示。
+/// 竖屏旋转提示页：只要竖屏就完整显示（启动动画期间
+/// 常驻在动画层下预渲染，v2.1.7 修偶发黑屏），转到
+/// 横屏后消失；横屏锁定后正常不会再转回竖屏。
 private struct RotateHintView: View {
     @State private var tilted = false
 
@@ -560,10 +610,10 @@ struct RulesView: View {
                                 "逢人配单独打出时按级牌本身计算。"
                             ])
                             section("进贡与抗贡", icon: "gift.fill", lines: [
-                                "上一局末游向头游进贡一张最大的牌（逢人配除外）；双下时两名输家分别向两名赢家进贡。",
-                                "头游回一张不大于 10 的小牌给进贡者（还贡）。",
-                                "进贡方手中有两张大王可以抗贡，免除进贡；无人进贡时由头游先出。",
-                                "进贡的人先出牌。"
+                                "上一局末游向头游进贡一张最大的牌（逢人配除外）；双下时两名输家各进一张最大的牌，大牌给头游、小牌给二游。",
+                                "赢家回一张不大于 10 的小牌给进贡者（还贡）；没有不大于 10 的牌时回最小的一张。",
+                                "进贡方手中有两张大王可以抗贡（双下时两名输家合计两张大王也可抗贡），免除进贡；无人进贡时由头游先出。",
+                                "进贡的人先出牌（双贡时进大牌的人先出）。"
                             ])
                             section("升级与打 A", icon: "chart.line.uptrend.xyaxis", lines: [
                                 "双下（包揽头游、二游）：升 3 级；头游 + 三游：升 2 级；头游 + 末游：升 1 级。",
@@ -703,6 +753,16 @@ struct Announcement {
     /// 每次升版必须在最前面新增一条本版条目，日志写什么
     /// 内容由 Hayden 决定，先发他确认文案后再定稿打包。
     static let history: [Announcement] = [
+        Announcement(
+            version: "2.1.7",
+            items: [
+                Item(icon: "🃏",
+                     title: "修复接风、级牌顺子大小、逢人配配牌规则",
+                     desc: ""),
+                Item(icon: "📱",
+                     title: "修复启动动画后偶发黑屏",
+                     desc: ""),
+            ]),
         Announcement(
             version: "2.1.6",
             items: [

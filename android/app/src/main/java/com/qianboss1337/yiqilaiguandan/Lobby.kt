@@ -1,6 +1,17 @@
 package com.qianboss1337.yiqilaiguandan
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -10,9 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import java.util.UUID
 
 class LanUiState(private val ctx: Context, private val game: Game) {
@@ -26,7 +39,23 @@ class LanUiState(private val ctx: Context, private val game: Game) {
     var mode by mutableStateOf(GameMode.QUICK)
     var myReady by mutableStateOf(false)
     var started by mutableStateOf(false)
-    private val token = UUID.randomUUID().toString()
+    var permissionDenied by mutableStateOf(false)
+    var reconnecting by mutableStateOf(false)
+
+    // token 持久化（v1.0.1）：进程重启后凭同一 token 也能接回座位；
+    // 最近加入的 host:port 一并保存，断线自动重连用。
+    private val prefs = ctx.applicationContext
+        .getSharedPreferences("lan", Context.MODE_PRIVATE)
+    private val token: String = prefs.getString("token", null)
+        ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("token", it).apply()
+        }
+    private var savedHost: String? = prefs.getString("host", null)
+    private var savedPort: Int = prefs.getInt("port", -1)
+    private var reconnectTries = 0
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var reconnectRunnable: Runnable? = null
+
     private val seatTokens = mutableMapOf<Int, String>()
     private val seatNames = mutableMapOf<Int, String>()
     private val readySeats = mutableSetOf<Int>()
@@ -39,21 +68,39 @@ class LanUiState(private val ctx: Context, private val game: Game) {
                 lan.sendSnapshot(seat, game.makeNetSnapshot(seat, lan.connectedGuestSeats() + 0))
             }
         }
+        // 离房/解散/回首页统一复位大厅状态（v1.0.1 防残留）
+        game.onRoomLeft = { resetLocalState() }
         lan.callbacks = object : LanCallbacks {
             override fun onRoomsChanged(r: List<DiscoveredRoom>) { rooms = r }
             override fun onError(message: String) {
-                errorText = message
-                if (guest && !started) { /* 加入失败留在大厅 */ }
-                if (guest && started && message.contains("断开")) {
-                    // 自动重连：凭 token 重新 join（地址已存于 lan 内部不可得，提示手动）
+                // 客人对局中断线：照 iOS 自动重连 6 次，失败才回大厅
+                if (reconnecting) {
+                    // 连接失败/被拒（如主机已开新局）都计入重连次数
+                    scheduleReconnect()
+                    return
                 }
+                if (guest && started && message.contains("断开") &&
+                    savedHost != null && savedPort > 0
+                ) {
+                    reconnecting = true; reconnectTries = 0
+                    scheduleReconnect()
+                    return
+                }
+                errorText = message
             }
             override fun onHostClosed() {
-                hosting = false; guest = false; started = false; showLobby = false
-                game.forceHome(); errorText = "房主已结束房间"
+                cancelReconnect()
+                resetLocalState()
+                game.forceHome()
+                errorText = "房主已结束房间"
             }
             override fun onWelcome(seat: Int) {
+                val wasReconnecting = reconnecting
+                cancelReconnect()
                 guest = true; myReady = false; errorText = ""
+                if (wasReconnecting && started) {
+                    game.message = "已重连回对局"; game.bump()
+                }
             }
             override fun onLobby(msg: NetMsg) {
                 seats = msg.seats ?: seats
@@ -77,9 +124,13 @@ class LanUiState(private val ctx: Context, private val game: Game) {
                     return true
                 }
                 if (started) { lan.rejectGuest("对局已开始，无法加入", tok); return false }
-                if (seat < 0) { lan.rejectGuest("房间已满", tok); return false }
-                seatTokens[seat] = tok; seatNames[seat] = nickname
-                lan.sendWelcome(seat, tok)
+                // 座位竞态修复（v1.0.1）：不信传输层建议座位，
+                // 在主线程回调内按 seatTokens 现算空位，两人同时
+                // 加入也不会分到同一座位。
+                val freeSeat = (1..3).firstOrNull { !seatTokens.containsKey(it) }
+                if (freeSeat == null) { lan.rejectGuest("房间已满", tok); return false }
+                seatTokens[freeSeat] = tok; seatNames[freeSeat] = nickname
+                lan.sendWelcome(freeSeat, tok)
                 publishLobby()
                 return true
             }
@@ -101,15 +152,77 @@ class LanUiState(private val ctx: Context, private val game: Game) {
         }
     }
 
+    /** 大厅本地状态完整复位（离房/解散/房主关闭/回首页共用）。 */
+    fun resetLocalState() {
+        cancelReconnect()
+        hosting = false; guest = false; started = false; showLobby = false
+        hostAddress = ""; seats = emptyList(); myReady = false
+        seatTokens.clear(); seatNames.clear(); readySeats.clear()
+    }
+
+    private fun cancelReconnect() {
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        reconnectRunnable = null
+        reconnecting = false; reconnectTries = 0
+    }
+
+    private fun scheduleReconnect() {
+        reconnectTries++
+        if (reconnectTries > 6) {
+            // 6 次都失败才回大厅（v1.0.1）
+            cancelReconnect()
+            game.forceHome()
+            showLobby = true
+            errorText = "与主机断开，重连失败，可重新加入房间"
+            if (hasNearbyPermission()) lan.startDiscovery()
+            return
+        }
+        val text = "与主机断开，正在重连（第 $reconnectTries 次）…"
+        errorText = text; game.message = text; game.bump()
+        val host = savedHost; val port = savedPort
+        if (host == null || port <= 0) { cancelReconnect(); return }
+        reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            if (!reconnecting) return@Runnable
+            lan.join(host, port, game.settings.nickname.ifBlank { "玩家" }, token)
+        }
+        reconnectRunnable = r
+        mainHandler.postDelayed(r, 2000)
+    }
+
+    fun hasNearbyPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < 33) return true
+        return ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.NEARBY_WIFI_DEVICES
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** 从系统设置返回后刷新权限状态（已授予则恢复自动发现）。 */
+    fun refreshPermission() {
+        if (hasNearbyPermission() && permissionDenied) onPermissionResult(true)
+    }
+    fun onPermissionResult(granted: Boolean) {
+        permissionDenied = !granted
+        if (granted) {
+            if (showLobby && !hosting && !guest) lan.startDiscovery()
+        } else {
+            errorText = "未授予附近 WiFi 设备权限，自动发现不可用，可手动输入 IP:端口加入，或去设置开启"
+        }
+    }
+
     private fun guestAvatar(seat: Int) = when (seat) {
         1 -> "AvatarMale1"; 2 -> "AvatarMale2"; else -> "AvatarFemale1"
     }
     private fun seatList(): List<NetSeatInfo> {
         val myName = game.settings.nickname.ifBlank { "房主" }
+        val online = lan.connectedGuestSeats()
         return (0..3).map { seat ->
             when {
                 seat == 0 -> NetSeatInfo(0, myName, "AvatarSelf", true, true, true)
-                seatNames.containsKey(seat) -> NetSeatInfo(seat, seatNames[seat] ?: "", guestAvatar(seat), true, readySeats.contains(seat), true)
+                seatNames.containsKey(seat) -> NetSeatInfo(
+                    seat, seatNames[seat] ?: "", guestAvatar(seat), true,
+                    readySeats.contains(seat), online.contains(seat)
+                )
                 else -> NetSeatInfo(seat, "AI 补位", guestAvatar(seat), false, true, true)
             }
         }
@@ -119,22 +232,47 @@ class LanUiState(private val ctx: Context, private val game: Game) {
         lan.broadcastLobby(seats, if (mode == GameMode.QUICK) "quick" else "full", started)
     }
     fun openLobby() {
-        showLobby = true; errorText = ""
-        if (!hosting && !guest) lan.startDiscovery()
+        showLobby = true
+        if (!reconnecting) errorText = ""
+        permissionDenied = !hasNearbyPermission()
+        if (!hosting && !guest && hasNearbyPermission()) lan.startDiscovery()
+    }
+    fun closeLobby() {
+        showLobby = false
+        if (!hosting && !guest) lan.stopDiscovery()
     }
     fun createRoom() {
+        if (hosting || guest) return
         val name = game.settings.nickname.ifBlank { "房主" }
         val port = lan.createRoom("${name}的房间")
-        if (port <= 0) { errorText = "建房失败，确认已连接 WiFi"; return }
-        hosting = true; hostAddress = lan.hostAddress(); errorText = ""
+        if (port <= 0) {
+            hosting = false; started = false
+            errorText = "建房失败，确认已连接 WiFi"
+            return
+        }
+        hosting = true; started = false; hostAddress = lan.hostAddress()
+        errorText = if (hasNearbyPermission()) ""
+            else "未授予附近 WiFi 设备权限，朋友可手动输入 $hostAddress 加入"
         seatTokens.clear(); seatNames.clear(); readySeats.clear()
         publishLobby()
     }
+    private fun saveEndpoint(host: String, port: Int) {
+        savedHost = host; savedPort = port
+        prefs.edit().putString("host", host).putInt("port", port).apply()
+    }
     fun joinRoom(room: DiscoveredRoom) {
+        cancelReconnect()
+        saveEndpoint(room.host, room.port)
         val name = game.settings.nickname.ifBlank { "玩家" }
         lan.join(room, name, token)
     }
     fun joinManual(ipPort: String): Boolean {
+        val parts = ipPort.trim().split(":")
+        val port = if (parts.size == 2) parts[1].trim().toIntOrNull() else null
+        if (parts.size == 2 && parts[0].trim().isNotEmpty() && port != null) {
+            cancelReconnect()
+            saveEndpoint(parts[0].trim(), port)
+        }
         val name = game.settings.nickname.ifBlank { "玩家" }
         return lan.joinManual(ipPort.trim(), name, token)
     }
@@ -152,10 +290,10 @@ class LanUiState(private val ctx: Context, private val game: Game) {
         game.startLanGame(mode, humans)
     }
     fun leave() {
+        cancelReconnect()
         if (hosting) lan.closeRoom() else lan.leave()
-        hosting = false; guest = false; started = false; showLobby = false
-        seatTokens.clear(); seatNames.clear(); readySeats.clear()
-        if (game.screen == Screen.GAME) game.forceHome()
+        resetLocalState()
+        game.forceHome()
     }
     fun selfTest() {
         // 单机联机自测：本机建房 + AI 补位开局（协议回环由 iOS 同款逻辑覆盖）
@@ -172,9 +310,24 @@ class LanUiState(private val ctx: Context, private val game: Game) {
 fun LanLobby(game: Game, st: LanUiState) {
     var nickname by remember { mutableStateOf(game.settings.nickname) }
     var manualIp by remember { mutableStateOf("") }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)), contentAlignment = Alignment.Center) {
+    val ctx = LocalContext.current
+    // NEARBY_WIFI_DEVICES 运行时申请（v1.0.1，Android 13+ 自动发现必需）：
+    // 进联机页即申请，拒绝后保留手动 IP 并给设置引导。
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> st.onPermissionResult(granted) }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && !st.hasNearbyPermission()) {
+            permissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            st.onPermissionResult(true)
+        }
+    }
+    BackHandler { st.closeLobby() }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).consumeTaps()
+        .imePadding(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.fillMaxWidth(0.8f).fillMaxHeight(0.94f)
+            Modifier.fillMaxWidth(0.8f).fillMaxHeight(0.94f).consumeTaps()
                 .background(androidx.compose.ui.graphics.Brush.verticalGradient(
                     listOf(Color(0.07f, 0.16f, 0.34f), Color(0.03f, 0.08f, 0.19f))), RoundedCornerShape(20.dp))
                 .border(2.dp, Theme.goldBorder, RoundedCornerShape(20.dp))
@@ -183,12 +336,31 @@ fun LanLobby(game: Game, st: LanUiState) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("📶 局域网联机", color = Theme.goldLight, fontSize = 26.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.weight(1f))
-                GoldButton("关闭", fontSize = 14f) { st.showLobby = false; if (!st.hosting && !st.guest) st.lan.stopDiscovery() }
+                GoldButton("关闭", fontSize = 14f) { st.closeLobby() }
             }
             Spacer(Modifier.height(10.dp))
             if (st.errorText.isNotEmpty()) {
                 Text(st.errorText, color = Color(1f, 0.62f, 0.5f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
+            }
+            if (st.permissionDenied) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("自动发现需要「附近 WiFi 设备」权限，手动 IP 加入不受影响",
+                        color = Theme.goldLight, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    GoldButton("授予权限", fontSize = 13f) {
+                        permissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
+                    }
+                    GoldButton("去设置", fontSize = 13f) {
+                        try {
+                            ctx.startActivity(
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                    .setData(Uri.parse("package:" + ctx.packageName))
+                            )
+                        } catch (_: Exception) {}
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
             }
             if (!st.hosting && !st.guest) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

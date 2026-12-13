@@ -11,7 +11,9 @@ struct LaunchView: View {
     @State private var start = Date()
     @State private var finished = false
 
-    private let duration: Double = 2.3
+    /// 动画时长（秒）。父视图的兜底定时器按此值+0.5s
+    /// 强制切换（v2.1.7 修偶发黑屏），两处共用一个数。
+    static let duration: Double = 2.3
 
     private struct FanCard {
         var rank: String
@@ -97,7 +99,7 @@ struct LaunchView: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.cream.opacity(0.45))
                             .opacity(clamp01((t - 0.9) / 0.5))
-                        Text("v2.1.6")
+                        Text("v2.1.7")
                             .font(.system(size: 13, weight: .semibold,
                                           design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
@@ -113,7 +115,18 @@ struct LaunchView: View {
         .contentShape(Rectangle())
         .onTapGesture { finish() }
         .task {
-            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            do {
+                try await Task.sleep(
+                    nanoseconds: UInt64(Self.duration * 1_000_000_000))
+            } catch {
+                // 任务被取消（视图重建/场景变化）不算播完：
+                // 旧写法 try? 吞掉取消后立刻 finish()，会
+                // 在层级未就绪时提前结束动画、与方向解锁
+                // 竞态露出空白（v2.1.7 偶发黑屏路径之一）。
+                // 取消就放弃本次回调，父视图有动画时长
+                // +0.5s 兜底定时器强制切换，不会卡住。
+                return
+            }
             finish()
         }
     }

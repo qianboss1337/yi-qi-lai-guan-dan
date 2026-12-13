@@ -44,13 +44,32 @@ class Settings(ctx: Context) {
     }
 }
 
-class Game(private val ctx: Context) {
-    val settings = Settings(ctx)
+class Game(ctx: Context) {
+    // 只持有 applicationContext，避免 ViewModel 持有 Activity 泄漏
+    val settings = Settings(ctx.applicationContext)
     var tick by mutableIntStateOf(0); private set
     fun bump() { tick++ }
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var jobs = mutableListOf<Job>()
-    private fun later(ms: Long, block: () -> Unit) { jobs += scope.launch { delay(ms); block() } }
+    /** App 切后台时冻结：倒计时/AI/发牌等定时任务暂停推进（v1.0.1）。 */
+    @Volatile var paused = false
+        private set
+    private var pausedAtMs = 0L
+    fun setPaused(on: Boolean) {
+        if (paused == on) return
+        paused = on
+        if (on) {
+            pausedAtMs = System.currentTimeMillis()
+        } else {
+            val delta = System.currentTimeMillis() - pausedAtMs
+            if (phase == Phase.DEALING && dealStartedAt > 0) dealStartedAt += delta
+            if (guestSnapAtMs > 0) guestSnapAtMs += delta
+        }
+    }
+    private suspend fun awaitResumed() { while (paused) delay(100) }
+    private fun later(ms: Long, block: () -> Unit) {
+        jobs += scope.launch { delay(ms); awaitResumed(); block() }
+    }
     private fun cancelJobs() { jobs.forEach { it.cancel() }; jobs.clear() }
 
     var screen = Screen.HOME
@@ -89,6 +108,8 @@ class Game(private val ctx: Context) {
     var selfTestFast = false
     var lan: LanManager? = null
     var onNetBroadcast: (() -> Unit)? = null
+    /** 离房/解散/回首页时通知大厅层复位 hosting/started 等状态（v1.0.1）。 */
+    var onRoomLeft: (() -> Unit)? = null
     private var netEventSeq = 0
     private var lastNetEvent: NetEvent? = null
     private var netVoiceSeq = 0
@@ -99,6 +120,10 @@ class Game(private val ctx: Context) {
     private var dealSeqCounter = 0
     private var settlementInfo: NetSettlement? = null
     private var pendingGuestSnapshot: NetSnapshot? = null
+    // 客人倒计时本地 tick 基准：最近快照的倒计时与到达时刻（v1.0.1）
+    private var guestSnapCountdown = 15
+    private var guestSnapAtMs = 0L
+    private var guestTickJob: Job? = null
 
     private val levels = listOf(2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
     private val namePools = mapOf(
@@ -129,6 +154,10 @@ class Game(private val ctx: Context) {
     }
 
     fun startGame(m: GameMode) {
+        // 还在联机房间时先离房/解散并复位大厅状态，避免残留（v1.0.1）
+        if (netRole == NetRole.HOST) lan?.closeRoom()
+        else if (netRole == NetRole.GUEST) lan?.leave()
+        if (netRole != NetRole.NONE) onRoomLeft?.invoke()
         selfTestFast = false; netReset(); mode = m
         teamLevelIdx = listOf(0, 0); roundLevel = levels[0]; lastFinish = null
         matchOver = false; trustee = false; randomizeAINames()
@@ -150,17 +179,40 @@ class Game(private val ctx: Context) {
         }
         screen = Screen.GAME; scheduleStartRound(false); bump()
     }
+    /**
+     * 回首页统一完整清理（v1.0.1）：房主解散房间、客人离开房间，
+     * 本地对局状态全部复位，并通知大厅层复位 hosting/started，
+     * 不再有离房后状态残留（此前客人 goHome 直接 return 不清理）。
+     */
     fun goHome() {
         if (netRole == NetRole.HOST) lan?.closeRoom()
-        else if (netRole == NetRole.GUEST) { lan?.leave(); return }
-        gameToken++; turnSeq++; cancelJobs(); trustee = false; selfTestFast = false
-        pendingGuestSnapshot = null; phase = Phase.IDLE; firstMarkSeat = -1
-        dealCounts = listOf(0, 0, 0, 0); screen = Screen.HOME; selected = emptySet()
-        fx = null; bubble = emptyMap(); bump()
+        else if (netRole == NetRole.GUEST) lan?.leave()
+        resetToHome()
     }
-    fun forceHome() { // 联机结束回首页
-        gameToken++; turnSeq++; cancelJobs(); netReset(); trustee = false
-        phase = Phase.IDLE; screen = Screen.HOME; selected = emptySet(); fx = null; bubble = emptyMap(); bump()
+    fun forceHome() { // 联机结束（房主解散/断线重连失败）回首页
+        resetToHome()
+    }
+    private fun resetToHome() {
+        gameToken++; turnSeq++; cancelJobs(); netReset()
+        trustee = false; selfTestFast = false; pendingGuestSnapshot = null
+        phase = Phase.IDLE; screen = Screen.HOME; selected = emptySet()
+        fx = null; bubble = emptyMap(); noBeat = false; aiThinkingSeat = -1
+        firstMarkSeat = -1; dealCounts = listOf(0, 0, 0, 0)
+        grouped = false; groupedGroups = emptyList()
+        hands = listOf(emptyList(), emptyList(), emptyList(), emptyList())
+        tablePlays = emptyMap(); lastPlay = null; finished = emptyList()
+        currentSeat = 0; countdown = 15; message = ""; tributeNote = ""
+        settlementTitle = ""; settlementText = ""; matchOver = false
+        settlementInfo = null; lastFinish = null
+        onRoomLeft?.invoke()
+        bump()
+    }
+    /** ViewModel 销毁时调用：离房并停掉所有定时任务。 */
+    fun dispose() {
+        if (netRole == NetRole.HOST) lan?.closeRoom()
+        else if (netRole == NetRole.GUEST) lan?.leave()
+        gameToken++; turnSeq++; cancelJobs(); guestTickJob?.cancel()
+        scope.cancel()
     }
     private fun randomizeAINames() {
         val n = names.toMutableList()
@@ -243,29 +295,67 @@ class Game(private val ctx: Context) {
         beginTurn(leader)
     }
     private fun findHearts3(): Int { for (s in 0..3) if (hands[s].any { it.suit == 1 && it.rank == 3 }) return s; return 0 }
+    /**
+     * 进贡/还贡/抗贡（v1.0.1 规则修正，与 iOS 同步）：
+     * 单贡末游贡头游；双下双贡，两张贡牌大的给头游、小的给二游，
+     * 给头游进贡者先出；抗贡看进贡方合计大王数（双下两人合计
+     * 2 张大王即抗贡），抗贡后头游先出。还贡优先 ≤10 的普通牌
+     * （不含级牌/王/逢人配），没有则还最小的非王非逢人配牌。
+     */
     private fun doTribute(): Pair<Int, String> {
         val f = lastFinish ?: return findHearts3() to "红桃 3 先出"
         if (f.size != 4) return findHearts3() to "红桃 3 先出"
-        val pairs = if (f[1] % 2 == f[0] % 2) listOf(f[3] to f[0], f[2] to f[1]) else listOf(f[3] to f[0])
+        val doubleTribute = f[1] % 2 == f[0] % 2
+        val givers = if (doubleTribute) listOf(f[3], f[2]) else listOf(f[3])
         val notes = mutableListOf<String>(); val events = mutableListOf<Triple<Int, String, String>>()
-        val leaders = mutableListOf<Int>()
         val mh = hands.map { it.toMutableList() }.toMutableList()
-        for ((giver, recv) in pairs) {
-            if (mh[giver].count { it.joker == 2 } >= 2) {
-                notes += "${names[giver]} 抗贡"; events += Triple(giver, "kang", "抗贡了"); continue
+        // 抗贡：进贡方合计持有 2 张大王（单贡看末游本人，双贡合计）
+        val bigJokers = givers.sumOf { g -> mh[g].count { it.joker == 2 } }
+        if (bigJokers >= 2) {
+            for (g in givers) {
+                notes += "${names[g]} 抗贡"; events += Triple(g, "kang", "抗贡了")
             }
-            val gift = mh[giver].filter { !it.isWild(roundLevel) }.maxByOrNull { Rules.strength(it, roundLevel) } ?: continue
+            tributeEvents = events
+            return f[0] to (notes.joinToString("；") + "。")
+        }
+        // 先定每位进贡者的贡牌（最大非逢人配），双贡按大小分配
+        val gifts = givers.mapNotNull { giver ->
+            mh[giver].filter { !it.isWild(roundLevel) }
+                .maxByOrNull { Rules.strength(it, roundLevel) }
+                ?.let { giver to it }
+        }
+        if (gifts.isEmpty()) return f[0] to ""
+        val assignments: List<Triple<Int, Int, Card>> = if (doubleTribute && gifts.size == 2) {
+            // 大的给头游、小的给二游；同大时末游的给头游
+            val sorted = gifts.sortedWith(
+                compareByDescending<Pair<Int, Card>> { Rules.strength(it.second, roundLevel) }
+                    .thenBy { if (it.first == f[3]) 0 else 1 }
+            )
+            listOf(
+                Triple(sorted[0].first, f[0], sorted[0].second),
+                Triple(sorted[1].first, f[1], sorted[1].second)
+            )
+        } else {
+            gifts.map { (giver, gift) -> Triple(giver, f[0], gift) }
+        }
+        var leader = f[0]
+        for ((giver, recv, gift) in assignments) {
             mh[giver].remove(gift)
-            val back = mh[recv].filter { it.joker == 0 && !it.isWild(roundLevel) && it.rank <= 10 }
-                .minByOrNull { Rules.strength(it, roundLevel) }
+            // 还贡：在收到贡牌之前的手牌里选，不能把贡牌原样退回
+            val back = mh[recv].filter {
+                it.joker == 0 && !it.isWild(roundLevel) && it.rank != roundLevel && it.rank <= 10
+            }.minByOrNull { Rules.strength(it, roundLevel) }
+                ?: mh[recv].filter { it.joker == 0 && !it.isWild(roundLevel) }
+                    .minByOrNull { Rules.strength(it, roundLevel) }
             mh[recv].add(gift); events += Triple(giver, "trib1", "进贡给你")
             if (back != null) { mh[recv].remove(back); mh[giver].add(back); events += Triple(recv, "trib2", "还贡给你") }
             mh[giver] = Rules.sortedHand(mh[giver], roundLevel).toMutableList()
             mh[recv] = Rules.sortedHand(mh[recv], roundLevel).toMutableList()
-            notes += "${names[giver]} 进贡 ${cardName(gift)} 给 ${names[recv]}"; leaders += giver
+            notes += "${names[giver]} 进贡 ${cardName(gift)} 给 ${names[recv]}"
+            if (recv == f[0]) leader = giver // 给头游进贡者先出
         }
         hands = mh; tributeEvents = events
-        return (leaders.lastOrNull() ?: f[0]) to (notes.joinToString("；") + "。")
+        return leader to (notes.joinToString("；") + "。")
     }
     private fun aliveSeats() = (0..3).filter { !finished.contains(it) }
     private fun nextAlive(seat: Int): Int { var n = seat; do { n = (n + 3) % 4 } while (finished.contains(n)); return n } // 逆时针
@@ -293,13 +383,22 @@ class Game(private val ctx: Context) {
         val token = gameToken; val turn = turnSeq
         jobs += scope.launch {
             while (true) {
-                delay(1000)
-                if (gameToken != token || turnSeq != turn || phase != Phase.PLAYING) break
+                // 每秒 tick，后台期间冻结不推进（v1.0.1）
+                var waited = 0L
+                while (waited < 1000) {
+                    delay(100)
+                    if (!paused) waited += 100
+                    if (gameToken != token || turnSeq != turn || phase != Phase.PLAYING) return@launch
+                }
                 countdown--; bump(); netBroadcast()
                 if (countdown == 5) maybeUrge()
                 if (countdown <= 0) { onCountdownTimeout(); break }
             }
         }
+    }
+    /** 重置当前回合倒计时为 15 秒并重新计时（取消托管/重连时）。 */
+    private fun resetCountdown() {
+        countdown = 15; turnSeq++; armCountdown()
     }
     private fun maybeUrge() {
         if (Random.nextDouble() >= 0.45) return
@@ -307,6 +406,34 @@ class Game(private val ctx: Context) {
         val seat = others.random()
         val u = listOf("urge1" to "快点呀", "urge2" to "想好了没", "urge3" to "别磨蹭了").random()
         speak(seat, u.first); setBubble(seat, u.second); bump()
+    }
+    /**
+     * 超时领出选牌（v1.0.1）：不拆炸弹，优先最小的非炸弹散牌单张；
+     * 能一手走完直接走完；没有散牌时取非炸弹组合里的最小单张；
+     * 只剩炸弹时整组出最小的炸弹，不拆。
+     */
+    private fun timeoutLeadCards(hand: List<Card>): List<Card>? {
+        if (hand.isEmpty()) return null
+        if (Rules.analyze(hand, roundLevel) != null) return hand
+        val groups = AI.groupHand(hand, roundLevel)
+        val scatter = groups.filter { it.size == 1 }.flatten()
+        if (scatter.isNotEmpty()) {
+            return listOf(scatter.minByOrNull { Rules.strength(it, roundLevel) }!!)
+        }
+        val nonBombGroups = groups.filter {
+            val info = Rules.analyze(it, roundLevel)
+            info != null && !info.isBombClass
+        }
+        if (nonBombGroups.isNotEmpty()) {
+            val card = nonBombGroups.flatten()
+                .minByOrNull { Rules.strength(it, roundLevel) }!!
+            return listOf(card)
+        }
+        // 只剩炸弹类组合：整组出最小的一组
+        return groups.minByOrNull {
+            val info = Rules.analyze(it, roundLevel)
+            (info?.bombPower ?: 0.0) * 1000 + (info?.main ?: 0)
+        }
     }
     private fun onCountdownTimeout() {
         if (phase != Phase.PLAYING || netRole == NetRole.GUEST) return
@@ -319,8 +446,7 @@ class Game(private val ctx: Context) {
             message = if (seat == 0) "考虑超时，自动不出" else "${names[seat]} 考虑超时，自动不出"
             bump(); netBroadcast()
         } else {
-            val hints = AI.hint(hands[seat], null, roundLevel)
-            val smallest = hints.minByOrNull { Rules.analyze(it, roundLevel)?.main ?: 0 }
+            val smallest = timeoutLeadCards(hands[seat])
             if (smallest != null) {
                 selected = emptySet(); doPlay(seat, smallest)
                 message = if (seat == 0) "考虑超时，系统帮你出了最小的牌" else "${names[seat]} 考虑超时，系统帮出最小的牌"
@@ -347,6 +473,7 @@ class Game(private val ctx: Context) {
             val decision = withContext(Dispatchers.Default) {
                 AI.decide(hand, lastCombo, level, lastSeat == partner, partnerRemaining, opponentMin, deadline)
             }
+            awaitResumed()
             if (gameToken != token || turnSeq != turn || phase != Phase.PLAYING || currentSeat != seat) return@launch
             aiThinkingSeat = -1
             if (seat == 0 && !trustee) { bump(); return@launch }
@@ -441,8 +568,15 @@ class Game(private val ctx: Context) {
         val activeCount = aliveSeats().size
         val needPasses = if (finished.contains(last.seat)) activeCount else activeCount - 1
         if (passes >= needPasses) {
-            val leader = if (finished.contains(last.seat)) nextAlive(last.seat) else last.seat
-            if (finished.contains(last.seat) && leader == (last.seat + 2) % 4) jiefengSeat = leader
+            // 接风（v1.0.1）：赢家已出完且其余全不出时，由其对家
+            // 接风领出（不是逆时针下一家）；对家也已出完才顺延下一家
+            val partner = (last.seat + 2) % 4
+            val leader = when {
+                !finished.contains(last.seat) -> last.seat
+                !finished.contains(partner) -> partner
+                else -> nextAlive(last.seat)
+            }
+            if (finished.contains(last.seat) && leader == partner) jiefengSeat = leader
             tablePlays = emptyMap(); lastPlay = null; passes = 0
             message = "新的一轮，${names[leader]} 先出"
             beginTurn(leader); return
@@ -572,15 +706,18 @@ class Game(private val ctx: Context) {
     }
 
     // 玩家操作
+    /** 手牌可操作：对局中、未托管、自己未出完（发牌/进贡期禁用，v1.0.1）。 */
+    private val handOperable get() =
+        phase == Phase.PLAYING && !trustee && !finished.contains(0)
     fun toggleSelect(card: Card) {
-        if (trustee) toggleTrustee(false)
+        if (!handOperable) return
         if (hands[0].none { it.id == card.id }) return
         Sound.click()
         selected = if (selected.contains(card.id)) selected - card.id else selected + card.id
         hintIdx = 0; bump()
     }
     fun slideSelect(cards: List<Card>, select: Boolean) {
-        if (trustee) toggleTrustee(false)
+        if (!handOperable) return
         val ids = cards.map { it.id }.toSet().intersect(hands[0].map { it.id }.toSet())
         if (ids.isEmpty()) return
         if (select) { if (selected.containsAll(ids)) return; selected = selected + ids }
@@ -588,23 +725,33 @@ class Game(private val ctx: Context) {
         Sound.click(); Sound.haptic(); hintIdx = 0; bump()
     }
     fun selectOnlyInGroup(group: List<Card>, card: Card) {
-        if (trustee) toggleTrustee(false)
+        if (!handOperable) return
         val gids = group.map { it.id }.toSet(); if (!gids.contains(card.id)) return
         selected = (selected - gids) + card.id
         Sound.click(); Sound.haptic(); hintIdx = 0; bump()
     }
     fun toggleSelectGroup(cards: List<Card>) {
-        if (trustee) toggleTrustee(false)
+        if (!handOperable) return
         val ids = cards.map { it.id }.toSet()
         selected = if (selected.containsAll(ids)) selected - ids else selected + ids
         Sound.click(); hintIdx = 0; bump()
+    }
+    /** 理牌滑动选列：整组批量选中/取消（v1.0.1）。 */
+    fun slideSelectGroups(groups: List<List<Card>>, select: Boolean) {
+        if (!handOperable) return
+        val ids = groups.flatten().map { it.id }.toSet()
+            .intersect(hands[0].map { it.id }.toSet())
+        if (ids.isEmpty()) return
+        if (select) { if (selected.containsAll(ids)) return; selected = selected + ids }
+        else { if (selected.intersect(ids).isEmpty()) return; selected = selected - ids }
+        Sound.click(); Sound.haptic(); hintIdx = 0; bump()
     }
     fun clearSelection() { selected = emptySet(); hintIdx = 0; bump() }
     fun selectCards(cards: List<Card>) {
         selected = cards.map { it.id }.toSet().intersect(hands[0].map { it.id }.toSet()); bump()
     }
     fun playSelected() {
-        if (!isPlayerTurn) return
+        if (!isPlayerTurn || trustee) return
         val cs = selectedCards()
         if (cs.isEmpty()) { Sound.error(); message = "先点选手牌，再出牌"; bump(); return }
         val info = Rules.analyze(cs, roundLevel)
@@ -621,14 +768,14 @@ class Game(private val ctx: Context) {
         doPlay(0, cs)
     }
     fun pass() {
-        if (!isPlayerTurn) return
+        if (!isPlayerTurn || trustee) return
         val last = lastPlay
         if (last == null || last.seat == 0) { Sound.error(); message = "这一轮由你先出，不能不出"; bump(); return }
         if (netRole == NetRole.GUEST) { lan?.sendPass(); selected = emptySet(); noBeat = false; bump(); return }
         doPass(0)
     }
     fun hint() {
-        if (!isPlayerTurn) return
+        if (!isPlayerTurn || trustee) return
         Sound.click()
         val last = lastPlay
         val lastCombo = if (last != null && last.seat != 0) last.combo else null
@@ -650,6 +797,7 @@ class Game(private val ctx: Context) {
         bump()
     }
     fun sortToggle() {
+        if (phase == Phase.DEALING || phase == Phase.TRIBUTE) return
         Sound.click()
         grouped = !grouped
         if (grouped) {
@@ -681,7 +829,7 @@ class Game(private val ctx: Context) {
         return out
     }
     fun selectSuitFlush(suit: Int) {
-        if (trustee) toggleTrustee(false)
+        if (!handOperable) return
         val flushes = findSuitFlushes(suit)
         if (flushes.isEmpty()) { Sound.error(); message = "这门花色没有同花顺"; bump(); return }
         Sound.click()
@@ -691,10 +839,28 @@ class Game(private val ctx: Context) {
         message = "已选同花顺（再点该花色换一组）"; bump()
     }
     fun toggleTrustee(on: Boolean) {
-        if (netRole == NetRole.GUEST) { lan?.sendTrustee(on); trustee = on; bump(); return }
+        if (phase == Phase.DEALING || phase == Phase.TRIBUTE) return
+        if (netRole == NetRole.GUEST) {
+            lan?.sendTrustee(on); trustee = on
+            if (on) noBeat = false
+            if (!on && isPlayerTurn) {
+                // 取消托管重置 15 秒（本地先重置，主机快照再确认）
+                countdown = 15; guestSnapCountdown = 15
+                guestSnapAtMs = System.currentTimeMillis()
+                checkNoBeat()
+            }
+            bump(); return
+        }
         trustee = on; Sound.click()
-        if (on && isPlayerTurn) scheduleAI(0)
-        if (!on) { aiThinkingSeat = -1; checkNoBeat() }
+        if (on) {
+            noBeat = false
+            if (isPlayerTurn) scheduleAI(0)
+        } else {
+            aiThinkingSeat = -1
+            // 取消托管重置 15 秒倒计时（v1.0.1），同时作废托管 AI 决策
+            if (isPlayerTurn) resetCountdown()
+            checkNoBeat()
+        }
         bump(); netBroadcast()
     }
 
@@ -716,6 +882,24 @@ class Game(private val ctx: Context) {
     fun netReset() {
         netRole = NetRole.NONE; netHumanSeats = emptySet(); netTrusteeSeats = emptySet(); netMySeat = 0
         lastNetEvent = null; recentNetVoices.clear(); guestLastEventSeq = 0; guestLastVoiceSeq = 0; guestDealSeq = -1
+        guestTickJob?.cancel(); guestTickJob = null; guestSnapAtMs = 0L
+    }
+    /**
+     * 客人倒计时本地 tick（v1.0.1）：以最近快照倒计时为基准按
+     * 本地时钟递减，快照到达时校准；断线/快照中断时也能继续
+     * 走字，不再冻结在主机最后一次广播的值上。
+     */
+    private fun ensureGuestTick() {
+        if (guestTickJob?.isActive == true) return
+        guestTickJob = scope.launch {
+            while (netRole == NetRole.GUEST) {
+                delay(250)
+                if (paused || phase != Phase.PLAYING || guestSnapAtMs <= 0) continue
+                val elapsed = ((System.currentTimeMillis() - guestSnapAtMs) / 1000).toInt()
+                val target = (guestSnapCountdown - elapsed).coerceAtLeast(0)
+                if (target != countdown) { countdown = target; bump() }
+            }
+        }
     }
     private fun netBroadcast() { if (netRole == NetRole.HOST) onNetBroadcast?.invoke() }
     fun netRemotePlay(seat: Int, cardIds: List<Int>): String? {
@@ -739,6 +923,10 @@ class Game(private val ctx: Context) {
         if (netRole != NetRole.HOST) return
         netTrusteeSeats = if (on) netTrusteeSeats + seat else netTrusteeSeats - seat
         if (on && phase == Phase.PLAYING && currentSeat == seat) scheduleAI(seat)
+        // 远程客人取消托管且正轮到他：重置 15 秒（v1.0.1）
+        if (!on && phase == Phase.PLAYING && currentSeat == seat) {
+            aiThinkingSeat = -1; resetCountdown()
+        }
         bump(); netBroadcast()
     }
     fun netSeatDisconnected(seat: Int) {
@@ -752,6 +940,10 @@ class Game(private val ctx: Context) {
         if (netRole != NetRole.HOST) return
         netTrusteeSeats = netTrusteeSeats - seat
         message = "${names[seat]} 已重连"
+        // 重连回来正轮到他：重置 15 秒，别让托管倒计时把他超时
+        if (phase == Phase.PLAYING && currentSeat == seat) {
+            aiThinkingSeat = -1; resetCountdown()
+        }
         bump(); netBroadcast()
     }
     fun makeNetSnapshot(forSeat: Int, onlineSeats: List<Int>): NetSnapshot {
@@ -899,6 +1091,10 @@ class Game(private val ctx: Context) {
         screen = Screen.GAME
         noBeat = false
         if (isPlayerTurn && !trustee) checkNoBeat()
+        // 客人倒计时本地 tick 基准校准
+        guestSnapCountdown = snap.countdown
+        guestSnapAtMs = System.currentTimeMillis()
+        ensureGuestTick()
         bump()
     }
 }

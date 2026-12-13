@@ -78,6 +78,25 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         notifyOrientationChange(requesting: .landscape)
     }
 
+    /// 启动动画淡出后复核方向（v2.1.7 修偶发黑屏兜底）：
+    /// finishLaunch 的方向通知若与淡出/几何变化竞态丢失，
+    /// 这里按当前物理方向再通知一次——手机还竖着就保持
+    /// 竖屏+横屏 mask 露出旋转提示，已横着就补锁横屏
+    /// 请求进首页，已锁横屏则重申横屏请求。重复调用
+    /// 无副作用，启动未结束时不生效。
+    static func reassertOrientationAfterLaunch() {
+        guard isLaunchFinished else { return }
+        paintWindowBackgrounds()
+        if isLandscapeLocked {
+            notifyOrientationChange(requesting: .landscape)
+        } else if UIDevice.current.orientation.isLandscape {
+            lockLandscape()
+        } else {
+            orientationLock = [.portrait, .landscape]
+            notifyOrientationChange(requesting: nil)
+        }
+    }
+
     /// 通知系统按新 mask 刷新支持方向；requesting 非 nil 时
     /// 额外请求窗口几何转到该方向（iOS 16+）。
     /// 延到下一轮 runloop 执行，避免与启动动画淡出同一帧

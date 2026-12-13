@@ -59,6 +59,11 @@ object Sound {
         } else try { bgmPlayer?.pause() } catch (_: Exception) {}
     }
 
+    /** 切后台暂停 BGM（不改开关状态，回前台 setBGM(true) 恢复）。 */
+    fun pauseBGM() {
+        try { if (bgmPlayer?.isPlaying == true) bgmPlayer?.pause() } catch (_: Exception) {}
+    }
+
     fun speak(seat: Int, key: String) {
         if (!sfxOn) return
         synchronized(voiceQueue) { voiceQueue.addLast(seat to key); if (voiceQueue.size > 24) voiceQueue.removeFirst() }

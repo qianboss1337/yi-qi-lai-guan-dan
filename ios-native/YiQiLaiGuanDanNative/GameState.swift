@@ -6,11 +6,15 @@
 // 一键理 computeGroups / 花色同花顺 findSuitFlushes。要点：
 //  · 4 人每人 27 张，出牌逆时针 = 座位 -1 (mod 4)，下家在右手边（座位3），上家在左手边（座位1），对家 = +2 (mod 4)；
 //  · 首局红桃 3 先出（两张红桃 3 取座位号小者，与网页版一致）；
-//  · 进贡：双下时末游→头游、三游→二游，否则末游→头游；进贡者手里
-//    ≥2 张大王则抗贡免贡；进贡给最大牌（逢人配除外），还贡给 ≤10 的
-//    最小牌（非王非逢人配）；进贡者先出（多个取最后一个），全抗贡
-//    则头游先出；
-//  · 接风：赢家已走完、其队友成为新一轮领出者时报「接风」；
+//  · 进贡（v2.1.7 修复）：单贡末游→头游；双下时两名输家各进
+//    最大牌（逢人配除外），大牌给头游、小牌给二游，进大牌者
+//    先出；抗贡单贡看进贡者 ≥2 张大王、双下看两家合计 ≥2 张
+//    大王（合计抗贡则无人进贡、头游先出）；还贡给 ≤10 的最小
+//    牌（非王非逢人配），无 ≤10 牌时兜底还最小的非王非逢人
+//    配牌，保证手牌张数不失衡；
+//  · 接风（v2.1.7 修复）：头游（或已走完的赢家）出完、其余
+//    全不出时，由其对家接风领出（不再错给下家对手）；对家也
+//    已出完才取下家领出；
 //  · 升级：队友第 2 名升 3 级、第 3 名升 2 级、第 4 名升 1 级；
 //    打 A（LEVELS 最高）时队友非末游整场获胜，队友末游不升级（保级）；
 //  · 一队两人先走完（双下）立即结算，剩余名次按座位顺序补齐
@@ -618,50 +622,95 @@ final class GameViewModel: ObservableObject {
         return 0
     }
 
-    /// 进贡/还贡/抗贡，返回先出座位与说明文字（逻辑照抄网页版）。
+    /// 进贡/还贡/抗贡，返回先出座位与说明文字（v2.1.7 修复，
+    /// 与安卓同步、联机判定一致）：
+    ///  · 单贡：末游向头游进最大牌（逢人配除外），末游先出；
+    ///  · 双贡（双下）：三游、末游各进最大牌，大牌给头游、
+    ///    小牌给二游（同大时末游的给头游），进大牌者先出；
+    ///  · 抗贡：单贡时进贡者手里 ≥2 张大王免贡；双下时两名
+    ///    输家合计 ≥2 张大王即抗贡、两家都不进。无人进贡
+    ///    （抗贡）时头游先出；
+    ///  · 还贡：回 ≤10 的最小牌（非王非逢人配）；无 ≤10 牌时
+    ///    兜底回最小的非王非逢人配牌，避免手牌张数失衡。
     private func doTribute() -> (leader: Int, note: String) {
         guard let f = lastFinish, f.count == 4 else {
             return (findHearts3(), "红桃 3 先出")
         }
-        let pairs: [(giver: Int, recv: Int)]
-        if f[1] % 2 == f[0] % 2 {
-            pairs = [(f[3], f[0]), (f[2], f[1])]   // 双下
-        } else {
-            pairs = [(f[3], f[0])]
-        }
+        let doubleDown = f[1] % 2 == f[0] % 2
+        let givers = doubleDown ? [f[3], f[2]] : [f[3]]   // 末游在前
         var notes: [String] = []
         var events: [(seat: Int, key: String, text: String)] = []
-        var leaders: [Int] = []
 
-        for pr in pairs {
-            let giver = pr.giver
-            let recv = pr.recv
-            let gh = hands[giver]
-            // 抗贡：进贡者手里 ≥2 张大王免贡
-            let bigJ = gh.filter { $0.joker == 2 }.count
-            if bigJ >= 2 {
+        // 抗贡判定：双下按两家大王合计，单贡按进贡者一人
+        let bigJokers = givers.reduce(0) { sum, seat in
+            sum + hands[seat].filter { $0.joker == 2 }.count
+        }
+        if bigJokers >= 2 {
+            for giver in givers {
                 notes.append("\(names[giver]) 抗贡")
                 events.append((seat: giver, key: "kang", text: "抗贡了"))
-                continue
             }
-            // 进贡给最大牌（逢人配除外）
+            tributeEvents = events
+            return (f[0], notes.joined(separator: "；") + "。")
+        }
+
+        // 各进贡者的贡牌：最大牌（逢人配除外）
+        func giftCard(of seat: Int) -> Card? {
             var gift: Card? = nil
-            for c in gh where !c.isWild(level: roundLevel) {
-                if gift == nil || Rules.strength(c, level: roundLevel) > Rules.strength(gift!, level: roundLevel) {
+            for c in hands[seat] where !c.isWild(level: roundLevel) {
+                if gift == nil
+                    || Rules.strength(c, level: roundLevel)
+                        > Rules.strength(gift!, level: roundLevel) {
                     gift = c
                 }
             }
-            guard let giftCard = gift else { continue }
-            removeCards(seat: giver, cards: [giftCard])
-            // 还贡给 ≤10 的最小牌（非王非逢人配）；在收到进贡牌之前选，
-            // 与网页版一致（不会把刚收到的牌又还回去）
+            return gift
+        }
+        var planned: [(giver: Int, gift: Card)] = []
+        for giver in givers {
+            if let gift = giftCard(of: giver) {
+                planned.append((giver: giver, gift: gift))
+            }
+        }
+        // 双贡分配：贡牌大者给头游、小者给二游；同大时末游
+        // （planned 首位）优先给头游。单贡直接给头游。
+        if planned.count == 2 {
+            let s0 = Rules.strength(planned[0].gift, level: roundLevel)
+            let s1 = Rules.strength(planned[1].gift, level: roundLevel)
+            if s1 > s0 { planned.swapAt(0, 1) }
+        }
+        let receivers = doubleDown ? [f[0], f[1]] : [f[0]]
+
+        var leader = f[0]
+        for (idx, plan) in planned.enumerated() {
+            let giver = plan.giver
+            let recv = receivers[min(idx, receivers.count - 1)]
+            let gift = plan.gift
+            removeCards(seat: giver, cards: [gift])
+            // 还贡在收到进贡牌之前选（不会把刚收到的牌又还回去）：
+            // ≤10 的最小牌（非王非逢人配）；无 ≤10 时兜底最小的
+            // 非王非逢人配牌（v2.1.7，避免手牌张数失衡）。
             var back: Card? = nil
-            for c in hands[recv] where c.joker == 0 && !c.isWild(level: roundLevel) && c.rank <= 10 {
-                if back == nil || Rules.strength(c, level: roundLevel) < Rules.strength(back!, level: roundLevel) {
+            for c in hands[recv]
+            where c.joker == 0 && !c.isWild(level: roundLevel)
+                && c.rank <= 10 {
+                if back == nil
+                    || Rules.strength(c, level: roundLevel)
+                        < Rules.strength(back!, level: roundLevel) {
                     back = c
                 }
             }
-            hands[recv].append(giftCard)
+            if back == nil {
+                for c in hands[recv]
+                where c.joker == 0 && !c.isWild(level: roundLevel) {
+                    if back == nil
+                        || Rules.strength(c, level: roundLevel)
+                            < Rules.strength(back!, level: roundLevel) {
+                        back = c
+                    }
+                }
+            }
+            hands[recv].append(gift)
             events.append((seat: giver, key: "trib1", text: "进贡给你"))
             if let backCard = back {
                 removeCards(seat: recv, cards: [backCard])
@@ -670,12 +719,10 @@ final class GameViewModel: ObservableObject {
             }
             hands[giver] = Rules.sortedHand(hands[giver], level: roundLevel)
             hands[recv] = Rules.sortedHand(hands[recv], level: roundLevel)
-            notes.append("\(names[giver]) 进贡 \(cardName(giftCard)) 给 \(names[recv])")
-            leaders.append(giver)
+            notes.append("\(names[giver]) 进贡 \(cardName(gift)) 给 \(names[recv])")
+            if idx == 0 { leader = giver }   // 进大牌者（单贡即末游）先出
         }
         tributeEvents = events
-        // 进贡者先出（多个取最后一个）；全抗贡则头游先出
-        let leader = leaders.last ?? f[0]
         return (leader, notes.joined(separator: "；") + "。")
     }
 
@@ -794,12 +841,39 @@ final class GameViewModel: ObservableObject {
                 : "\(names[seat]) 考虑超时，自动不出"
             netBroadcast()
         } else {
-            // 领出超时：自动出最小一手
+            // 领出超时：自动出最小一手，但不拆炸弹/同花顺
+            // （v2.1.7 修复：此前按 main 取最小会把炸弹里的
+            // 小单张拆出来领出）。按理牌分组找出炸弹类整组，
+            // 候选只要部分动了某个炸弹类组就排除；整组出
+            // （手里只剩炸弹）不受影响。
             let hints = AI.hint(hand: hands[seat], last: nil, level: roundLevel)
-            let smallest = hints.min(by: { a, b in
+            let bombGroups = AI.groupHand(hand: hands[seat],
+                                          level: roundLevel)
+                .filter {
+                    Rules.analyze($0, level: roundLevel)?.isBombClass == true
+                }
+                .map { Set($0.map { $0.id }) }
+            let safe = hints.filter { cards in
+                let ids = Set(cards.map { $0.id })
+                return bombGroups.allSatisfy { group in
+                    let taken = group.intersection(ids).count
+                    return taken == 0 || taken == group.count
+                }
+            }
+            // 非炸弹类优先：整组小炸弹 main 虽小也不能超时甩出，
+            // 手里只剩炸弹类时才整组出。
+            let nonBomb = safe.filter {
+                Rules.analyze($0, level: roundLevel)?.isBombClass == false
+            }
+            let pool = !nonBomb.isEmpty ? nonBomb
+                : (safe.isEmpty ? hints : safe)
+            let smallest = pool.min(by: { a, b in
                 let ia = Rules.analyze(a, level: roundLevel)
                 let ib = Rules.analyze(b, level: roundLevel)
-                return (ia?.main ?? 0) < (ib?.main ?? 0)
+                let ma = ia?.main ?? 0
+                let mb = ib?.main ?? 0
+                if ma != mb { return ma < mb }
+                return a.count < b.count
             })
             if let lead = smallest {
                 selected = []
@@ -1039,11 +1113,20 @@ final class GameViewModel: ObservableObject {
         let activeCount = aliveSeats().count
         let needPasses = finished.contains(last.seat) ? activeCount : activeCount - 1
         if passes >= needPasses {
-            // 本轮结束：赢家重新领出；赢家已走完则逆时针下一家领出，
-            // 若正好是其队友即接风
-            let leader = finished.contains(last.seat) ? nextAlive(last.seat) : last.seat
-            if finished.contains(last.seat) && leader == (last.seat + 2) % 4 {
-                jiefengSeat = leader
+            // 本轮结束：赢家重新领出；赢家已走完（头游出完、其余
+            // 全不出）则由其对家接风领出（v2.1.7 修复：此前错给
+            // 逆时针下家对手）；对家也已出完才取下家领出。
+            let leader: Int
+            if finished.contains(last.seat) {
+                let partner = (last.seat + 2) % 4
+                if !finished.contains(partner) {
+                    leader = partner
+                    jiefengSeat = leader
+                } else {
+                    leader = nextAlive(last.seat)
+                }
+            } else {
+                leader = last.seat
             }
             tablePlays = [:]
             lastPlay = nil

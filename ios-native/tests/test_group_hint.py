@@ -114,6 +114,10 @@ def gen_combos(hand, level, prefer=None):
             pair_parts.append((r, cs, 1))
     if len(wilds) >= 2:
         pair_parts.append((-1, [], 2))
+    for j in (1, 2):  # 王对作三带二对子组（v2.1.7）
+        js = [c for c in jokers if c[2] == j]
+        if len(js) >= 2:
+            pair_parts.append((-1 - j, js[:2], 0))
     for tr, tn, tw in trio_parts:
         for pr, pn, pw in pair_parts:
             if tr != pr and tw + pw <= len(wilds):
@@ -198,7 +202,10 @@ def break_penalty(cards, hand, info, level):
         penalty += break_tier(analyze(group, level)[0], len(group))
     wild_used = sum(1 for c in cards if is_wild(c, level))
     structured = info[0] in {"full", "straight", "pairSeq", "trioSeq", "sflush"}
-    return penalty + wild_used * (40 if structured else 120)
+    penalty += wild_used * (40 if structured else 120)
+    if info[0] == "full":  # 带王对金贵，优先带别的对子（v2.1.7）
+        penalty += sum(1 for c in cards if c[2]) * 3000
+    return penalty
 
 
 def ordered_group(cards, level):
@@ -216,10 +223,12 @@ def ordered_group(cards, level):
         return 14 if v in (1, 14) else v
 
     def sequence(groups, each):
+        # v2.1.7：多窗口取 main 最大（3456+逢人配摆 34567）
         counts = {}
         for c in naturals:
             if not c[2]:
                 counts[c[0]] = counts.get(c[0], 0) + 1
+        best_out, best_main = None, -1
         s = 1
         while s <= 15 - groups:
             faces = [face(s + i) for i in range(groups)]
@@ -227,15 +236,18 @@ def ordered_group(cards, level):
             used = sum(counts.values()) if ok else 0
             need = sum(max(0, each - counts.get(f, 0)) for f in faces) if ok else -1
             if ok and used + len(wilds) == groups * each and need == len(wilds):
-                out, wi = [], 0
-                for f in faces:
-                    cs = by_suit([c for c in naturals if c[0] == f])
-                    out += cs
-                    for _ in range(each - len(cs)):
-                        out.append(wilds[wi]); wi += 1
-                return out
+                top = s + groups - 1
+                main = top if (s == 1 and top <= 5) else face(top)
+                if main > best_main:
+                    out, wi = [], 0
+                    for f in faces:
+                        cs = by_suit([c for c in naturals if c[0] == f])
+                        out += cs
+                        for _ in range(each - len(cs)):
+                            out.append(wilds[wi]); wi += 1
+                    best_out, best_main = out, main
             s += 1
-        return None
+        return best_out
 
     t = info[0]
     if t in ("straight", "sflush"):
@@ -253,19 +265,23 @@ def ordered_group(cards, level):
         if wilds and level not in cand_a:
             cand_a.append(level)
         cand_b = list(cand_a) + ([-1] if len(wilds) >= 2 else [])
+        joker_pair = [c for c in naturals if c[2]]
+        if len(joker_pair) == 2 and joker_pair[0][2] == joker_pair[1][2]:
+            cand_b.append(-2)  # 王对（v2.1.7）
         best = None
         for a in cand_a:
             for b in cand_b:
                 if a == b:
                     continue
                 ca, cb = counts.get(a, 0), (counts.get(b, 0) if b >= 0 else 0)
-                if ca > 3 or cb > 2 or ca + cb + len(wilds) != 5:
+                joker_cards = 2 if b == -2 else 0
+                if ca > 3 or cb > 2 or ca + cb + len(wilds) + joker_cards != 5:
                     continue
                 need_a = max(0, 3 - ca)
-                need_b = max(0, 2 - cb) if b >= 0 else 2
+                need_b = max(0, 2 - cb) if b >= 0 else (2 if b == -1 else 0)
                 if need_a + need_b != len(wilds):
                     continue
-                score = [ca, rank_strength(a, level), cb]
+                score = [rank_strength(a, level), ca, cb]
                 if best is None or score > best[0]:
                     best = (score, a, b, need_a)
         if best:
@@ -273,6 +289,8 @@ def ordered_group(cards, level):
             ordered = by_suit([c for c in naturals if c[0] == a]) + wilds[:need_a]
             if b >= 0:
                 ordered += by_suit([c for c in naturals if c[0] == b])
+            elif b == -2:
+                ordered += joker_pair
             ordered += wilds[need_a:]
         else:
             ordered = None
@@ -960,5 +978,28 @@ check(suit_avail(hand) == [True, True, False, False],
       "黑桃红桃双亮: %s" % suit_avail(hand))
 check(suit_avail(hand[5:]) == [False, True, False, False],
       "打出后黑桃变灰: %s" % suit_avail(hand[5:]))
+
+# ---- v2.1.7 规则修复：王对三带二生成 / 歧义取最大摆牌 ----
+hand = [C(8), C(8, 2), C(8, 3), DW(), DW(), C(3), C(5, 1)]
+combos = gen_combos(hand, L)
+check(any(analyze(c, L)[0] == "full" and sum(1 for x in c if x[2] == 2) == 2
+          for c in combos),
+      "AI可生成888+双大王三带二")
+g = ordered_group([DW(), C(8, 2), DW(), C(8), C(8, 3)], L)
+check([c[0] for c in g] == [8, 8, 8, 0, 0]
+      and [c[2] for c in g[3:]] == [2, 2],
+      "888+双大王摆三前王后: %s" % ([c[0] for c in g],))
+g = ordered_group([C(3), C(4, 2), C(5, 3), C(6), W()], L)
+check([c[0] for c in g] == [3, 4, 5, 6, 2] and is_wild(g[4], L),
+      "3456+逢人配摆34567逢人配在末位: %s" % ([c[0] for c in g],))
+g = ordered_group([C(8), C(8, 2), W(), C(4), C(4, 2)], L)
+check([c[0] for c in g] == [8, 8, 2, 4, 4],
+      "88+44+逢人配摆88844: %s" % ([c[0] for c in g],))
+# 有别的对子可带时提示不优先带王对
+hand = [C(8), C(8, 2), C(8, 3), C(4), C(4, 2), DW(), DW(), C(9), C(11, 1)]
+combos, _, _ = hint_advice(hand, None, L)
+fulls = [c for c in combos if analyze(c, L)[0] == "full"]
+check(fulls and not any(x[2] for x in fulls[0]),
+      "提示三带二优先带小对不带王对")
 
 print("理牌/提示全部 %d 个断言通过" % passed)

@@ -1,5 +1,6 @@
 package com.qianboss1337.yiqilaiguandan
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.*
 import kotlin.random.Random
 
@@ -30,7 +32,13 @@ fun TableScreen(game: Game, lanState: LanUiState) {
     var showRules by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var transparent by remember { mutableStateOf(false) }
-    val handAlpha = if (transparent || game.trustee || game.noBeat) 0.42f else 1f
+    BackHandler(enabled = !showRules && !showSettings) { game.goHome() }
+    BackHandler(enabled = showRules || showSettings) {
+        showRules = false; showSettings = false
+    }
+    val watchPartner = game.finished.contains(0) && !game.finished.contains(2) &&
+        game.phase == Phase.PLAYING
+    val handAlpha = if (transparent || (!watchPartner && (game.trustee || game.noBeat))) 0.42f else 1f
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = maxWidth.value; val h = maxHeight.value
         val u = min(w / 874f, h / 402f).coerceIn(0.72f, 1.35f)
@@ -125,7 +133,7 @@ fun TableScreen(game: Game, lanState: LanUiState) {
         game.fx?.let { FxLayer(it) }
 
         // 操作组：己方回合固定居中（不出-倒计时-提示-出牌）
-        if (game.isPlayerTurn && game.phase == Phase.PLAYING) {
+        if (game.isPlayerTurn && game.phase == Phase.PLAYING && !game.trustee) {
             val scaleBtn = game.settings.scale / 100f
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = (168 * u).dp).scale(scaleBtn),
@@ -144,9 +152,9 @@ fun TableScreen(game: Game, lanState: LanUiState) {
 
         // 无牌可管 / 托管 / 对家牌 金字叠牌面
         val goldText = when {
-            game.noBeat -> "当前没有大过上家的牌\n（点击空白处过牌）"
+            watchPartner -> "对家的牌"
+            game.noBeat && !game.trustee -> "当前没有大过上家的牌\n（点击空白处过牌）"
             game.trustee && game.phase == Phase.PLAYING -> "取消托管"
-            game.finished.contains(0) && !game.finished.contains(2) && game.phase == Phase.PLAYING -> "对家的牌"
             else -> null
         }
 
@@ -154,14 +162,14 @@ fun TableScreen(game: Game, lanState: LanUiState) {
         HandArea(game, w, h, u, handAlpha)
         if (goldText != null) {
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = (58 * u).dp)
-                .clickable(enabled = game.trustee) { game.toggleTrustee(false) },
+                .clickable(enabled = game.trustee && !watchPartner) { game.toggleTrustee(false) },
                 contentAlignment = Alignment.Center) {
                 Text(goldText, color = Theme.goldLight, fontSize = 30.sp, fontWeight = FontWeight.Black,
                     textAlign = TextAlign.Center, lineHeight = 38.sp,
                     modifier = Modifier.shadow(6.dp, RoundedCornerShape(8.dp), ambientColor = Color.Black, spotColor = Color.Black))
             }
         }
-        if (game.noBeat) {
+        if (game.noBeat && !game.trustee) {
             Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 CountdownRing(game.countdown, 52f, Modifier.alpha(if (transparent) 0.4f else 1f))
@@ -181,25 +189,48 @@ fun TableScreen(game: Game, lanState: LanUiState) {
 
 @Composable
 fun BlankGestureLayer(game: Game, onTransparent: (Boolean) -> Unit) {
-    Box(Modifier.fillMaxSize().pointerInput(game.phase, game.noBeat) {
+    // 空白手势层（v1.0.1 最重要修复）：只处理未被上层控件消费的
+    // 事件并消费之。此前不看 isConsumed 也不消费，点手牌/提示/
+    // 花色按钮选中后随即被这里 clearSelection 清掉，无牌可管时
+    // 点按钮还会误过牌。Main pass 下上层控件先收到并消费，
+    // 这里看到 consumed 就整段忽略。
+    Box(Modifier.fillMaxSize().pointerInput(game.phase, game.noBeat, game.trustee) {
         awaitPointerEventScope {
             while (true) {
-                val down = awaitPointerEvent().changes.firstOrNull { it.changedToDown() } ?: continue
+                val downEvent = awaitPointerEvent()
+                val down = downEvent.changes.firstOrNull { it.changedToDown() } ?: continue
+                if (down.isConsumed) continue // 点在手牌/按钮上，不是空白
+                down.consume()
+                val downId = down.id
                 val downTime = System.currentTimeMillis()
-                var moved = 0f; var longPressed = false; var up = false
+                var moved = 0f; var longPressed = false; var up = false; var cancelled = false
                 while (!up) {
-                    val ev = awaitPointerEvent()
-                    val ch = ev.changes.firstOrNull() ?: break
+                    // 静止按住时没有新事件，用超时触发透明化
+                    val ev = withTimeoutOrNull(if (longPressed) 1000L else 260L) {
+                        awaitPointerEvent()
+                    }
+                    if (ev == null) {
+                        if (!longPressed && moved < 40f &&
+                            System.currentTimeMillis() - downTime > 250
+                        ) {
+                            longPressed = true; onTransparent(true)
+                        }
+                        continue
+                    }
+                    val ch = ev.changes.firstOrNull { it.id == downId } ?: break
+                    if (ch.isConsumed) { cancelled = true; break }
+                    ch.consume()
                     moved += ch.positionChange().getDistance()
-                    val held = System.currentTimeMillis() - downTime
-                    if (!longPressed && held > 250 && moved < 40f) {
+                    if (!longPressed && moved < 40f &&
+                        System.currentTimeMillis() - downTime > 250
+                    ) {
                         longPressed = true; onTransparent(true)
                     }
                     if (!ch.pressed) up = true
                 }
                 if (longPressed) onTransparent(false)
-                else if (moved < 24f) {
-                    if (game.noBeat) game.noBeatPassNow()
+                else if (!cancelled && moved < 24f) {
+                    if (game.noBeat && !game.trustee) game.noBeatPassNow()
                     else if (game.selected.isNotEmpty()) game.clearSelection()
                 }
             }
@@ -289,10 +320,16 @@ fun PlayedArea(game: Game, seat: Int, modifier: Modifier, u: Float) {
 
 @Composable
 fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
-    val hand = game.hands[0]
-    if (hand.isEmpty()) return
-    val watchPartner = game.finished.contains(0) && !game.finished.contains(2) && game.phase == Phase.PLAYING
-    val display = if (watchPartner) game.hands[2] else hand
+    // 发牌/进贡期隐藏手牌（v1.0.1：此前发牌动画下手牌已可见）
+    if (game.phase == Phase.DEALING || game.phase == Phase.TRIBUTE) return
+    // 自己出完后显示对家牌：先判 watchPartner 再判空（v1.0.1，
+    // 此前自己手牌为空直接 return，对家牌永远显示不出来）
+    val watchPartner = game.finished.contains(0) && !game.finished.contains(2) &&
+        game.phase == Phase.PLAYING
+    val display = if (watchPartner) game.hands[2] else game.hands[0]
+    if (display.isEmpty()) return
+    // 托管中/看对家牌时手牌手势只消费不操作，防误取消托管/误过牌
+    val inert = watchPartner || game.trustee
     val cardW = 58f * u * (game.settings.scale / 100f).coerceIn(0.9f, 1.1f)
     val density = LocalDensity.current
     Box(
@@ -302,7 +339,9 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
         contentAlignment = Alignment.BottomCenter
     ) {
         if (game.grouped && !watchPartner && game.groupedGroups.isNotEmpty()) {
-            // 理牌列式：列紧贴居中，叠放步距自适应，竖排标签贴底牌左下
+            // 理牌列式：列紧贴居中，叠放步距自适应，竖排标签贴底牌左下。
+            // 短按整组选、整组已选单点只留一张、长按选单张、
+            // 横向滑动跨列整组选/取消（v1.0.1，与 iOS 一致）。
             val groups = game.groupedGroups
             val colW = cardW + 3f
             val totalW = colW * groups.size
@@ -315,15 +354,60 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
                     Box(Modifier.offset(
                         x = (startX + gi * colW - w / 2 + cardW / 2).dp,
                         y = (-(group.size - 1 - ci) * stepY - if (sel) 16f else 0f).dp
-                    ).pointerInput(card.id, group) {
-                        detectTapGestures(
-                            onTap = {
+                    ).pointerInput(card.id, group.map { it.id }, gi, inert) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val down = awaitPointerEvent().changes
+                                    .firstOrNull { it.changedToDown() } ?: continue
+                                if (down.isConsumed) continue
+                                down.consume()
+                                val downId = down.id
+                                val downTime = System.currentTimeMillis()
                                 val gids = group.map { it.id }.toSet()
-                                if (group.size > 1 && game.selected.containsAll(gids)) game.selectOnlyInGroup(group, card)
-                                else game.toggleSelect(card)
-                            },
-                            onLongPress = { game.toggleSelect(card) }
-                        )
+                                val selectMode = !game.selected.containsAll(gids)
+                                var dragX = 0f; var moved = 0f
+                                var sliding = false; var longPressed = false
+                                var lastCol = gi; var up = false
+                                while (!up) {
+                                    val ev = withTimeoutOrNull(if (longPressed || sliding) 1000L else 400L) {
+                                        awaitPointerEvent()
+                                    }
+                                    if (ev == null) {
+                                        if (!longPressed && !sliding && moved < 24f &&
+                                            System.currentTimeMillis() - downTime >= 400
+                                        ) {
+                                            longPressed = true
+                                            if (!inert) game.toggleSelect(card)
+                                        }
+                                        continue
+                                    }
+                                    val ch = ev.changes.firstOrNull { it.id == downId } ?: break
+                                    ch.consume()
+                                    val pc = ch.positionChange()
+                                    dragX += pc.x; moved += pc.getDistance()
+                                    if (!longPressed && !inert) {
+                                        val colDelta = (dragX / density.density / colW).roundToInt()
+                                        val targetCol = (gi + colDelta).coerceIn(0, groups.size - 1)
+                                        if (targetCol != lastCol || (abs(dragX) / density.density > colW * 0.45f && !sliding)) {
+                                            sliding = true
+                                            val range = if (targetCol >= gi) gi..targetCol else targetCol..gi
+                                            game.slideSelectGroups(range.map { groups[it] }, selectMode)
+                                            lastCol = targetCol
+                                        }
+                                    }
+                                    if (!ch.pressed) up = true
+                                }
+                                if (!inert && !longPressed && !sliding && moved < 24f) {
+                                    when {
+                                        // 整组已选：单点只留这一张
+                                        group.size > 1 && game.selected.containsAll(gids) ->
+                                            game.selectOnlyInGroup(group, card)
+                                        // 短按整组选（部分已选则补齐整组）
+                                        else -> game.toggleSelectGroup(group)
+                                    }
+                                }
+                            }
+                        }
                     }) {
                         CardView(card, cardW, sel, game.roundLevel)
                     }
@@ -343,14 +427,18 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
             val n = display.size
             val step = min(cardW * 0.58f, (w * 0.86f - cardW) / max(1, n - 1))
             val totalW = cardW + step * (n - 1)
-            var slideStartSelected by remember { mutableStateOf<Boolean?>(null) }
             Box(
                 Modifier.width(totalW.dp).height((cardW * 1.42f + 20f).dp)
-                    .pointerInput(display.map { it.id }, watchPartner) {
-                        if (watchPartner) return@pointerInput
+                    .pointerInput(display.map { it.id }, inert) {
                         awaitPointerEventScope {
                             while (true) {
-                                val down = awaitPointerEvent().changes.firstOrNull { it.changedToDown() } ?: continue
+                                val down = awaitPointerEvent().changes
+                                    .firstOrNull { it.changedToDown() } ?: continue
+                                if (down.isConsumed) continue
+                                // 须点在牌面上：牌上方空白不消费，交给空白层取消选中
+                                val downXD = down.position.x / density.density
+                                if (downXD < 0f || downXD > totalW) continue
+                                down.consume()
                                 fun idxAt(x: Float): Int {
                                     val lx = x / density.density
                                     return ((lx - cardW * 0.5f) / step).roundToInt().coerceIn(0, n - 1)
@@ -359,31 +447,33 @@ fun HandArea(game: Game, w: Float, h: Float, u: Float, alpha: Float) {
                                 val startCard = display[startIdx]
                                 val selectMode = !game.selected.contains(startCard.id)
                                 var lastIdx = startIdx
-                                var moved = false
-                                val downTime = System.currentTimeMillis()
+                                var movedDist = 0f
                                 var up = false
                                 while (!up) {
                                     val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull() ?: break
-                                    if (ch.positionChange().getDistance() > 6f) moved = true
-                                    val idx = idxAt(ch.position.x)
-                                    if (idx != lastIdx) {
-                                        val range = if (idx > lastIdx) lastIdx..idx else idx..lastIdx
-                                        game.slideSelect(range.map { display[it] }, selectMode)
-                                        lastIdx = idx
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    ch.consume()
+                                    movedDist += ch.positionChange().getDistance()
+                                    if (!inert) {
+                                        val idx = idxAt(ch.position.x)
+                                        if (idx != lastIdx) {
+                                            val range = if (idx > lastIdx) lastIdx..idx else idx..lastIdx
+                                            game.slideSelect(range.map { display[it] }, selectMode)
+                                            lastIdx = idx
+                                        }
                                     }
                                     if (!ch.pressed) up = true
                                 }
-                                if (!moved) {
-                                    if (System.currentTimeMillis() - downTime > 400) game.toggleSelect(startCard)
-                                    else game.toggleSelect(startCard)
+                                if (!inert && movedDist < 24f) {
+                                    // 短按/长按都切换单张（长按约 0.4 秒口径一致）
+                                    game.toggleSelect(startCard)
                                 }
                             }
                         }
                     }
             ) {
                 display.forEachIndexed { i, card ->
-                    val sel = game.selected.contains(card.id)
+                    val sel = !watchPartner && game.selected.contains(card.id)
                     Box(Modifier.offset(x = (step * i).dp, y = (if (sel) 0f else 16f).dp)) {
                         CardView(card, cardW, sel, game.roundLevel)
                     }
@@ -449,10 +539,12 @@ fun BottomBar(game: Game, u: Float) {
         }
         Row(Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GoldButton(if (game.trustee) "托管中" else "托管", prominent = game.trustee, glow = game.trustee, fontSize = 15f) {
+            val opsEnabled = game.phase == Phase.PLAYING
+            GoldButton(if (game.trustee) "托管中" else "托管", prominent = game.trustee, glow = game.trustee,
+                fontSize = 15f, enabled = opsEnabled) {
                 game.toggleTrustee(!game.trustee)
             }
-            GoldButton(if (game.grouped) "还原" else "一键理", fontSize = 15f) { game.sortToggle() }
+            GoldButton(if (game.grouped) "还原" else "一键理", fontSize = 15f, enabled = opsEnabled) { game.sortToggle() }
         }
     }
 }
@@ -557,9 +649,10 @@ fun FxLayer(fx: FxEvent) {
 
 @Composable
 fun SettlementPanel(game: Game) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)).consumeTaps(),
+        contentAlignment = Alignment.Center) {
         Column(
-            Modifier.fillMaxWidth(0.66f)
+            Modifier.fillMaxWidth(0.66f).consumeTaps()
                 .background(Brush.verticalGradient(listOf(Color(0.07f, 0.16f, 0.34f), Color(0.03f, 0.08f, 0.19f))), RoundedCornerShape(20.dp))
                 .border(2.dp, Theme.goldBorder, RoundedCornerShape(20.dp))
                 .padding(26.dp),

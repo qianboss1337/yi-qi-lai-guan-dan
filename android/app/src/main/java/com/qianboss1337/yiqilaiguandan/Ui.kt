@@ -3,6 +3,7 @@ package com.qianboss1337.yiqilaiguandan
 import android.content.Context
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +19,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
+
+/**
+ * 弹窗面板/遮罩阻断下层点击（v1.0.1）：无水波纹地消费点按，
+ * 点面板内空白不穿透到遮罩误关、点遮罩不穿透到牌桌误操作。
+ * 子控件（按钮/输入框/滚动列表）先消费，拖动滚动不受影响。
+ */
+@Composable
+fun Modifier.consumeTaps(): Modifier {
+    val source = remember { MutableInteractionSource() }
+    return this.clickable(interactionSource = source, indication = null) {}
+}
 
 object Theme {
     val navyDeep = Color(0.02f, 0.05f, 0.12f)
@@ -61,6 +73,7 @@ fun GoldButton(
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier
+            .alpha(if (enabled) 1f else 0.55f)
             .shadow(if (glow) 7.dp else 4.dp, shape, ambientColor = if (glow) Theme.gold else Color.Black, spotColor = if (glow) Theme.gold else Color.Black)
             .background(
                 when {
@@ -71,7 +84,8 @@ fun GoldButton(
             )
             .border(if (glow) 1.6.dp else 1.2.dp,
                 if (dimmed) Brush.linearGradient(listOf(Color(0.35f, 0.38f, 0.43f), Color(0.35f, 0.38f, 0.43f))) else Theme.goldBorder, shape)
-            .clickable(enabled = enabled) { Sound.click(); onClick() }
+            // 禁用时也消费点击，避免穿透到空白层误清选牌/误过牌（v1.0.1）
+            .clickable { if (enabled) { Sound.click(); onClick() } }
             .padding(horizontal = 18.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {

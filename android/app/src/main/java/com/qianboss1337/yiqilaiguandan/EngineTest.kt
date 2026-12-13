@@ -144,13 +144,13 @@ object EngineTest {
         eq(info.main, 8, "三带二 main 为三张组")
         eq(info.length, 5, "三带二 length")
 
-        // fullhouseMain 候选顺序口径：88+44+逢人配先命中三张组为 4
+        // 逢人配歧义取 main 最大解释：88+44+逢人配按三张 8 计（v1.0.1）
         info = combo(
             listOf(c(8, 0), c(8, 2), c(4, 0), c(4, 2), wild(2)),
             2, "88+44+逢人配"
         )
         eq(info.type, ComboType.full, "88+44+逢人配 type")
-        eq(info.main, 4, "88+44+逢人配 main=4（候选升序先命中）")
+        eq(info.main, 8, "88+44+逢人配 main=8（歧义取最大解释）")
 
         info = combo(
             listOf(c(3, 0), c(4, 2), c(5, 0), c(6, 3), c(7, 0)),
@@ -304,7 +304,7 @@ object EngineTest {
             level, "逢人配补同花顺"
         )
         eq(info.type, ComboType.sflush, "逢人配补齐同花顺 type")
-        eq(info.main, 12, "逢人配补同花顺 main（iOS 同款取最小窗口 8-Q）")
+        eq(info.main, 13, "逢人配补同花顺 main（歧义取最大窗口 9-K）")
         eq(info.bombPower, 5.5, "逢人配同花顺 bombPower")
 
         // 逢人配补顺子：其余牌异花只是普通顺子
@@ -313,7 +313,7 @@ object EngineTest {
             level, "逢人配补普通顺子"
         )
         eq(info.type, ComboType.straight, "逢人配补普通顺子 type")
-        eq(info.main, 12, "逢人配补普通顺子 main（iOS 同款）")
+        eq(info.main, 13, "逢人配补普通顺子 main（歧义取最大窗口 9-K）")
 
         info = combo(
             listOf(c(3, 0), c(3, 2), c(4, 0), c(4, 2), c(5, 0), wild(level)),
@@ -331,7 +331,7 @@ object EngineTest {
     }
 
     private fun testSequencesAndLevelMain() {
-        // A2345 main=5；级牌为 5 时经 rankStrength 放大为 90
+        // A2345 main=5；序列牌型 main 按自然点数，级牌为 5 时也不放大（v1.0.1）
         var info = combo(
             listOf(c(14, 0), c(2, 2), c(3, 3), c(4, 0), c(5, 0)), 6, "A2345"
         )
@@ -340,7 +340,7 @@ object EngineTest {
         info = combo(
             listOf(c(14, 0), c(2, 2), c(3, 3), c(4, 0), c(5, 0)), 5, "A2345 级牌5"
         )
-        eq(info.main, 90, "A2345 main 恰为级牌点数放大为 90")
+        eq(info.main, 5, "A2345 main 恰为级牌点数仍按自然点数 5")
 
         info = combo(
             listOf(c(10, 0), c(11, 2), c(12, 3), c(13, 0), c(14, 0)), 2, "10JQKA"
@@ -361,17 +361,17 @@ object EngineTest {
         eq(info.type, ComboType.trioSeq, "A2 钢板 type")
         eq(info.main, 2, "A2 钢板 main=2")
 
-        // 连对/钢板 main 恰为级牌点数时放大为 90
+        // 连对/钢板 main 恰为级牌点数时仍按自然点数（v1.0.1）
         info = combo(
             listOf(c(3, 0), c(3, 2), c(4, 0), c(4, 2), c(5, 0), c(5, 2)),
             5, "334455 级牌5"
         )
-        eq(info.main, 90, "连对 main=级牌点数放大为 90")
+        eq(info.main, 5, "连对 main=级牌点数仍按自然点数 5")
         info = combo(
             listOf(c(4, 0), c(4, 2), c(4, 3), c(5, 0), c(5, 2), c(5, 3)),
             5, "444555 级牌5"
         )
-        eq(info.main, 90, "钢板 main=级牌点数放大为 90")
+        eq(info.main, 5, "钢板 main=级牌点数仍按自然点数 5")
 
         // 级牌三张/炸弹 main=90
         info = combo(listOf(c(5, 0), c(5, 2), c(5, 3)), 5, "级牌三张")

@@ -1,5 +1,6 @@
 package com.qianboss1337.yiqilaiguandan
 
+import android.app.Application
 import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -8,6 +9,7 @@ import android.hardware.SensorManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
@@ -41,10 +45,26 @@ import kotlin.random.Random
 data class LogItem(val icon: String, val title: String, val desc: String = "")
 data class Announcement(val version: String, val items: List<LogItem>)
 val CHANGELOG = listOf(
+    Announcement("1.0.1", listOf(LogItem("🤖", "修复选牌被清、发牌期手牌可见、断线重连等多个问题"))),
     Announcement("1.0.0", listOf(LogItem("🤖", "一起来掼蛋安卓版首发，与 iPhone 版局域网同房联机")))
 )
 
+/**
+ * Game 移入 ViewModel（v1.0.1）：Activity 重建（旋转/主题/字体等
+ * 配置变化）不再丢局，联机房间与对局状态都保留。
+ */
+class GameViewModel(app: Application) : AndroidViewModel(app) {
+    val game = Game(app)
+    val lanState = LanUiState(app, game)
+    var launched by mutableStateOf(false)
+    override fun onCleared() {
+        game.dispose()
+        super.onCleared()
+    }
+}
+
 class MainActivity : ComponentActivity() {
+    private lateinit var vm: GameViewModel
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -54,21 +74,39 @@ class MainActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
         Sound.init(this)
-        setContent { App() }
+        vm = ViewModelProvider(this)[GameViewModel::class.java]
+        setContent { App(vm) }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 切后台冻结倒计时与 BGM（v1.0.1）
+        if (::vm.isInitialized) vm.game.setPaused(true)
+        Sound.pauseBGM()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::vm.isInitialized) {
+            vm.game.setPaused(false)
+            vm.lanState.refreshPermission()
+            if (vm.game.settings.bgm == 1) Sound.setBGM(true)
+        }
     }
 }
 
 @Composable
-fun App() {
-    val ctx = LocalContext.current
-    val game = remember { Game(ctx) }
-    val lanState = remember { LanUiState(ctx, game) }
-    var launched by remember { mutableStateOf(false) }
+fun App(vm: GameViewModel) {
+    val game = vm.game
+    val lanState = vm.lanState
+    var launched by vm::launched
     LaunchedEffect(Unit) {
         Sound.bgmOn = game.settings.bgm == 1; Sound.sfxOn = game.settings.sfx == 1; Sound.vibOn = game.settings.vib == 1
         Sound.setBGM(game.settings.bgm == 1)
     }
-    Box(Modifier.fillMaxSize().background(Theme.tableGradient)) {
+    // 刘海/挖孔适配（v1.0.1）：背景铺满，内容避开 safeDrawing 区域
+    Box(Modifier.fillMaxSize().background(Theme.tableGradient)
+        .windowInsetsPadding(WindowInsets.safeDrawing)) {
         if (!launched) {
             LaunchScreen { launched = true }
         } else if (game.screen == Screen.HOME) {
@@ -128,7 +166,7 @@ fun LaunchScreen(onDone: () -> Unit) {
             Text("◆ 两副牌 · 逢人配 · 升级打 A ◆", color = Theme.cream.copy(alpha = 0.85f),
                 fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alpha(((t - 0.55f) * 2.5f).coerceIn(0f, 1f)))
         }
-        Text("v1.0.0", color = Theme.gold.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        Text("v${CHANGELOG[0].version}", color = Theme.gold.copy(alpha = 0.8f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 10.dp))
     }
 }
@@ -143,6 +181,18 @@ fun HomeScreen(game: Game, lanState: LanUiState) {
     var showChangelog by remember { mutableStateOf(false) }
     var showAnnouncement by remember {
         mutableStateOf(game.settings.seenAnnouncement != CHANGELOG[0].version)
+    }
+    fun dismissAnnouncement() {
+        game.settings.seenAnnouncement = CHANGELOG[0].version; game.settings.save()
+        showAnnouncement = false
+    }
+    BackHandler(enabled = showRules || showSettings || showChangelog || showAnnouncement) {
+        when {
+            showRules -> showRules = false
+            showSettings -> showSettings = false
+            showChangelog -> showChangelog = false
+            showAnnouncement -> dismissAnnouncement()
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = maxWidth.value; val h = maxHeight.value
@@ -174,16 +224,13 @@ fun HomeScreen(game: Game, lanState: LanUiState) {
         StatusBarPill(Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp))
         if (game.settings.fps == 1) FpsLabel(Modifier.align(Alignment.TopStart).padding(start = 215.dp, top = 8.dp))
         GoldButton("更新日志", fontSize = 14f, modifier = Modifier.align(Alignment.TopEnd).padding(end = 14.dp, top = 6.dp)) { showChangelog = true }
-        Text("v1.0.0", color = Theme.gold.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        Text("v${CHANGELOG[0].version}", color = Theme.gold.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 10.dp))
         if (showRules) RulesPanel { showRules = false }
         if (showSettings) SettingsPanel(game) { showSettings = false }
         if (showChangelog) ChangelogPanel { showChangelog = false }
         if (showAnnouncement && !showRules && !showSettings && !showChangelog) {
-            AnnouncementPanel(CHANGELOG[0]) {
-                game.settings.seenAnnouncement = CHANGELOG[0].version; game.settings.save()
-                showAnnouncement = false
-            }
+            AnnouncementPanel(CHANGELOG[0]) { dismissAnnouncement() }
         }
     }
 }
@@ -349,10 +396,9 @@ fun PanelScaffold(title: String, onClose: () -> Unit, content: @Composable Colum
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).clickable { onClose() },
         contentAlignment = Alignment.Center) {
         Column(
-            Modifier.fillMaxWidth(0.78f).fillMaxHeight(0.92f)
+            Modifier.fillMaxWidth(0.78f).fillMaxHeight(0.92f).consumeTaps()
                 .background(Brush.verticalGradient(listOf(Color(0.07f, 0.16f, 0.34f), Color(0.03f, 0.08f, 0.19f))), RoundedCornerShape(20.dp))
                 .border(2.dp, Theme.goldBorder, RoundedCornerShape(20.dp))
-                .clickable(enabled = false) {}
                 .padding(22.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -373,7 +419,8 @@ fun AnnouncementPanel(ann: Announcement, onClose: () -> Unit) {
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
     val scale by animateFloatAsState(if (appeared) 1f else 0.82f, spring(dampingRatio = 0.72f, stiffness = 220f), label = "ann")
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.62f)).consumeTaps(),
+        contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val rnd = Random(11)
             repeat(46) {
@@ -383,7 +430,7 @@ fun AnnouncementPanel(ann: Announcement, onClose: () -> Unit) {
             }
         }
         Column(
-            Modifier.fillMaxWidth(0.72f).scale(scale)
+            Modifier.fillMaxWidth(0.72f).scale(scale).consumeTaps()
                 .background(Brush.verticalGradient(listOf(Color(0.07f, 0.16f, 0.34f), Color(0.03f, 0.08f, 0.19f))), RoundedCornerShape(20.dp))
                 .border(2.dp, Theme.goldBorder, RoundedCornerShape(20.dp))
                 .padding(24.dp),
@@ -513,10 +560,9 @@ fun SettingsPanel(game: Game, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).clickable { onClose() },
         contentAlignment = Alignment.Center) {
         Column(
-            Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.92f)
+            Modifier.fillMaxWidth(0.62f).fillMaxHeight(0.92f).consumeTaps()
                 .background(Color(0.10f, 0.18f, 0.34f, 0.72f), RoundedCornerShape(24.dp))
                 .border(1.2.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.55f), Color.White.copy(alpha = 0.12f))), RoundedCornerShape(24.dp))
-                .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp)
         ) {

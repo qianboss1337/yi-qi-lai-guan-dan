@@ -14,9 +14,13 @@
 //    pairSeq（连对 6 张）/trioSeq（钢板 6 张）/bomb（4 张以上同点，
 //    bombPower=张数）/sflush（同花顺，bombPower=5.5，逢人配补齐的
 //    顺子只要其余牌同花也算同花顺）/jokerBomb（天王炸，bombPower=100）；
-//  · 顺子/连对/钢板的主牌 main 按网页版 seqInfo/straightInfo 逻辑：
-//    A2345 的 main=5、A23 连对 main=3、A2 钢板 main=2，且 main 恰为
-//    级牌点数时经 rankStrength 放大为 90；
+//  · 顺子/连对/钢板/同花顺的主牌 main 按自然点数（v2.1.7 修复）：
+//    A2345 的 main=5、A23 连对 main=3、A2 钢板 main=2，顶张恰为
+//    级牌点数也不放大（打 7 时 34567 的 main=7，压不过 10JQKA）；
+//    单/对/三/三带二/炸弹的主牌仍保留级牌强度 90；
+//  · 逢人配有多种解释时取 main 最大的一种（v2.1.7 修复）：
+//    3456+逢人配=34567（main=7）、88+44+逢人配=88844（main=8），
+//    能成同花顺时同花顺优先；三带二可带王对（888+双大王合法）；
 //  · canBeat：炸弹类压非炸弹类，炸弹类之间先比 bombPower 再比 main，
 //    非炸弹类须同 type 同 length 再比 main。
 //
@@ -138,9 +142,14 @@ enum Rules {
             return Combo(type: .jokerBomb, main: 1000, length: 4, bombPower: 100, name: "天王炸")
         }
 
-        if jokers.isEmpty || (n <= 3 && jokers.count == n) {
-            // 炸弹：4 张以上同点（逢人配可加入）
-            if n >= 4 {
+        // 三带二带王对（v2.1.7）：5 张含一对同种王 + 三张组合法，
+        // 故 jokers 非空时也放行 n==5 的三带二判定（见下）。
+        if jokers.isEmpty || (n <= 3 && jokers.count == n)
+            || (n == 5 && jokers.count == 2
+                && jokers[0].joker == jokers[1].joker) {
+            // 炸弹：4 张以上同点（逢人配可加入）；含王不是炸弹
+            // （888+双大王是三带二，v2.1.7，不能先判成 5 炸）
+            if n >= 4 && jokers.isEmpty {
                 if ranks.count == 1 {
                     return Combo(type: .bomb, main: rankStrength(ranks[0], level: level),
                                  length: n, bombPower: Double(n), name: "\(n) 张炸弹")
@@ -191,11 +200,16 @@ enum Rules {
                                  length: 3, bombPower: 0, name: "三张")
                 }
             }
-            if n == 5 && jokers.isEmpty {
-                if let fh = fullhouseMain(counts: counts, ranks: ranks, w: w, level: level) {
+            if n == 5 {
+                // 三带二：对子组可是王对（jokers 为一对同种王时，
+                // 三张组由其余 3 张自然牌/逢人配组成，v2.1.7）
+                if let fh = fullhouseMain(counts: counts, ranks: ranks, w: w,
+                                          jokerPair: jokers.count == 2,
+                                          level: level) {
                     return Combo(type: .full, main: fh, length: 5, bombPower: 0, name: "三带二")
                 }
-                if let st = straightInfo(counts: counts, ranks: ranks, w: w, cards: cards, level: level) {
+                if jokers.isEmpty,
+                   let st = straightInfo(counts: counts, ranks: ranks, w: w, cards: cards, level: level) {
                     if st.flush {
                         return Combo(type: .sflush, main: st.main, length: 5, bombPower: 5.5, name: "同花顺")
                     }
@@ -216,23 +230,44 @@ enum Rules {
     }
 
     /// 三带二的主牌（三张那组点数的强度），不成型返回 nil。
-    /// 候选顺序与网页版一致：ranks 升序，级牌点数（若可用逢人配凑）
-    /// 追加在最后；先命中的三张组决定 main（例如 88+44+逢人配时
-    /// 先命中三张组为 4，main=4）。
-    private static func fullhouseMain(counts: [Int: Int], ranks: [Int], w: Int, level: Int) -> Int? {
+    /// 逢人配歧义取最大（v2.1.7 修复）：枚举全部解释取 main
+    /// 最大者，如 88+44+逢人配=88844（main=8，不再取小点 4）。
+    /// jokerPair 为真时对子组固定为王对，三张组由其余牌组成
+    /// （888+双大王、88+逢人配+双小王均合法）；逢人配不能
+    /// 代替王，故王对必须两张实牌。
+    private static func fullhouseMain(counts: [Int: Int], ranks: [Int], w: Int,
+                                      jokerPair: Bool, level: Int) -> Int? {
         var cand = ranks
         if w > 0 && !cand.contains(level) { cand.append(level) }
+        var best: Int? = nil
         for a in cand {
+            let ca = counts[a] ?? 0
+            if ca > 3 { continue }
+            let needA = max(0, 3 - ca)
+            if jokerPair {
+                // 王对占 2 张，其余 3 张须恰为三张组 a（自然+逢人配）
+                let naturalTotal = counts.values.reduce(0, +)
+                if naturalTotal + w != 3 { continue }
+                if needA == w {
+                    let m = rankStrength(a, level: level)
+                    if best == nil || m > best! { best = m }
+                }
+                continue
+            }
             for b in cand {
                 if a == b { continue }
-                let needA = max(0, 3 - (counts[a] ?? 0))
-                let needB = max(0, 2 - (counts[b] ?? 0))
-                let used = (counts[a] ?? 0) + (counts[b] ?? 0)
+                let cb = counts[b] ?? 0
+                if cb > 2 { continue }
+                let needB = max(0, 2 - cb)
+                let used = ca + cb
                 if used + w != 5 { continue }
-                if needA + needB == w { return rankStrength(a, level: level) }
+                if needA + needB == w {
+                    let m = rankStrength(a, level: level)
+                    if best == nil || m > best! { best = m }
+                }
             }
         }
-        return nil
+        return best
     }
 
     /// 序列值 v（1...14）对应的牌面点数：1 和 14 都是 A。
@@ -240,12 +275,20 @@ enum Rules {
         return (v == 1 || v == 14) ? 14 : v
     }
 
-    /// 顺子判定：返回 (main, 是否同花)。窗口 s...s+4（s=1 即 A2345，
-    /// main=5；s=10 即 10JQKA，main=14），main 再经 rankStrength。
+    /// 顺子判定：返回 (main, 是否同花)。窗口 s...s+4（s=1 即
+    /// A2345，main=5；s=10 即 10JQKA，main=14）。main 按自然
+    /// 点数，不经 rankStrength（v2.1.7 修复：打 7 时 34567 的
+    /// main=7，不再放大为 90 压过 10JQKA）。
+    /// 逢人配歧义取最大：枚举全部匹配窗口，3456+逢人配可作
+    /// 23456 或 34567，取 main 大者 7；同花顺优先于普通顺子。
     /// 逢人配视为顺子本花色的牌：其余牌同花即同花顺。
     private static func straightInfo(counts: [Int: Int], ranks: [Int], w: Int,
                                      cards: [Card], level: Int) -> (main: Int, flush: Bool)? {
         for (_, c) in counts where c > 1 { return nil }
+        var suits = Set<Int>()
+        for c in cards where !c.isWild(level: level) { suits.insert(c.suit) }
+        let flush = suits.count <= 1
+        var best: (main: Int, flush: Bool)? = nil
         for s in 1...10 {
             let vals = [s, s + 1, s + 2, s + 3, s + 4]
             let faces = vals.map { faceOfVal($0) }
@@ -259,19 +302,29 @@ enum Rules {
             if present + w != 5 { continue }
             let topVal = s + 4
             let main = topVal == 14 ? 14 : topVal   // A2345 -> 顶张 5
-            var suits = Set<Int>()
-            for c in cards where !c.isWild(level: level) { suits.insert(c.suit) }
-            let flush = suits.count <= 1
-            return (main: rankStrength(main, level: level), flush: flush)
+            let cand = (main: main, flush: flush)
+            if let cur = best {
+                // 同花顺优先，其次 main 大者
+                if cand.flush != cur.flush {
+                    if cand.flush { best = cand }
+                } else if cand.main > cur.main {
+                    best = cand
+                }
+            } else {
+                best = cand
+            }
         }
-        return nil
+        return best
     }
 
     /// 连对（groups=3, each=2）/ 钢板（groups=2, each=3）判定，
-    /// 返回 main 强度。A 低序列（A23 连对 / A2 钢板）的 main 取
-    /// 最高的非 A 序列值，再经 rankStrength。
+    /// 返回 main。A 低序列（A23 连对 / A2 钢板）的 main 取最高
+    /// 的非 A 序列值。main 按自然点数，不经 rankStrength
+    /// （v2.1.7 修复，顶张为级牌也不放大）；逢人配有多种
+    /// 解释时枚举全部窗口取 main 最大者。
     private static func seqInfo(counts: [Int: Int], ranks: [Int], w: Int,
                                 groups: Int, each: Int, level: Int) -> Int? {
+        var best: Int? = nil
         var s = 1
         while s <= 15 - groups {
             var vals: [Int] = []
@@ -293,11 +346,11 @@ enum Rules {
                 let topVal = s + groups - 1
                 let topFace = faceOfVal(topVal)
                 let mr = (s == 1 && topVal <= 5) ? topVal : topFace
-                return rankStrength(mr, level: level)
+                if best == nil || mr > best! { best = mr }
             }
             s += 1
         }
-        return nil
+        return best
     }
 
     /// info 能否压过桌面上的一手 last（last 为 nil 表示领出，恒可）。
@@ -434,7 +487,8 @@ enum AI {
         }
 
         // 三带二：三张组 × 对子组，逢人配用量合计不超过持有数；
-        // 对子组也可以是两张逢人配。
+        // 对子组也可以是两张逢人配或一对同种王（v2.1.7，AI/提示
+        // 能生成 888+双大王；rank=-2/-3 标记王对，不与三张组撞）。
         var trioParts: [Part] = []
         var pairParts: [Part] = []
         for r in ranks {
@@ -446,6 +500,14 @@ enum AI {
             if cs.count == 1 && !wilds.isEmpty { pairParts.append(Part(rank: r, natural: cs, wildCount: 1)) }
         }
         if wilds.count >= 2 { pairParts.append(Part(rank: -1, natural: [], wildCount: 2)) }
+        for j in [1, 2] {
+            let js = jokers.filter { $0.joker == j }
+            if js.count >= 2 {
+                pairParts.append(Part(rank: -1 - j,
+                                      natural: Array(js.prefix(2)),
+                                      wildCount: 0))
+            }
+        }
         for t in trioParts {
             for p in pairParts {
                 if t.rank == p.rank { continue }
@@ -585,6 +647,12 @@ enum AI {
         let structured = info.type == .full || info.type == .straight
             || info.type == .pairSeq || info.type == .trioSeq || info.type == .sflush
         penalty += wildUsed * (structured ? 40 : 120)
+        // 三带二带王对（v2.1.7 合法且 AI 可生成）但王对金贵：
+        // 计大价，AI/提示有其他对子可带时优先带别的，实在
+        // 没得带或能走完时才带王对，不早早把双王甩掉。
+        if info.type == .full {
+            penalty += cards.filter { $0.joker != 0 }.count * 3000
+        }
         return penalty
     }
 
@@ -784,13 +852,16 @@ enum AI {
         func faceOfVal(_ v: Int) -> Int { return (v == 1 || v == 14) ? 14 : v }
 
         // 序列类（顺子/同花顺 groups=5,each=1；连对 3×2；钢板 2×3）：
-        // 找与 analyze 相同口径的第一个匹配窗口，逐点摆牌，
-        // 缺口位置放逢人配。
+        // 枚举全部匹配窗口，取与 analyze 相同口径 main 最大者
+        // （v2.1.7：3456+逢人配摆 34567、逢人配在末位），逐点
+        // 摆牌，缺口位置放逢人配。
         func sequence(groups: Int, each: Int) -> [Card]? {
             var counts: [Int: Int] = [:]
             for c in naturals where c.joker == 0 {
                 counts[c.rank, default: 0] += 1
             }
+            var bestOut: [Card]? = nil
+            var bestMain = -1
             var s = 1
             while s <= 15 - groups {
                 let faces = (0..<groups).map { faceOfVal(s + $0) }
@@ -808,20 +879,26 @@ enum AI {
                 }
                 if ok && used + wilds.count == groups * each
                     && need == wilds.count {
-                    var out: [Card] = []
-                    var wi = 0
-                    for f in faces {
-                        let cs = bySuit(naturals.filter { $0.rank == f })
-                        out.append(contentsOf: cs)
-                        for _ in 0..<(each - cs.count) {
-                            out.append(wilds[wi]); wi += 1
+                    let topVal = s + groups - 1
+                    let main = (s == 1 && topVal <= 5)
+                        ? topVal : faceOfVal(topVal)
+                    if main > bestMain {
+                        var out: [Card] = []
+                        var wi = 0
+                        for f in faces {
+                            let cs = bySuit(naturals.filter { $0.rank == f })
+                            out.append(contentsOf: cs)
+                            for _ in 0..<(each - cs.count) {
+                                out.append(wilds[wi]); wi += 1
+                            }
                         }
+                        bestOut = out
+                        bestMain = main
                     }
-                    return out
                 }
                 s += 1
             }
-            return nil
+            return bestOut
         }
 
         let ordered: [Card]?
@@ -843,6 +920,11 @@ enum AI {
             if !wilds.isEmpty && !candA.contains(level) { candA.append(level) }
             var candB = candA
             if wilds.count >= 2 { candB.append(-1) }  // 对子组是两张逢人配
+            let jokerPair = naturals.filter { $0.joker != 0 }
+            if jokerPair.count == 2
+                && jokerPair[0].joker == jokerPair[1].joker {
+                candB.append(-2)  // 对子组是王对（v2.1.7）
+            }
             var best: (score: [Int], a: Int, b: Int, needA: Int)? = nil
             for a in candA {
                 for b in candB {
@@ -850,13 +932,15 @@ enum AI {
                     let ca = counts[a] ?? 0
                     let cb = b >= 0 ? (counts[b] ?? 0) : 0
                     if ca > 3 || cb > 2 { continue }
-                    if ca + cb + wilds.count != 5 { continue }
+                    let jokerCards = b == -2 ? 2 : 0
+                    if ca + cb + wilds.count + jokerCards != 5 { continue }
                     let needA = max(0, 3 - ca)
-                    let needB = b >= 0 ? max(0, 2 - cb) : 2
+                    let needB = b >= 0 ? max(0, 2 - cb) : (b == -1 ? 2 : 0)
                     if needA + needB != wilds.count { continue }
-                    // 自然牌多的组当三张组（与 main 口径一致），
-                    // 再比三张组强度
-                    let score = [ca, Rules.rankStrength(a, level: level), cb]
+                    // 三张组强度大者优先（与 analyze 歧义取最大
+                    // 口径一致，v2.1.7：88+44+逢人配摆 88844），
+                    // 再比自然牌张数
+                    let score = [Rules.rankStrength(a, level: level), ca, cb]
                     if best == nil || score.lexicographicallyPrecedes(best!.score) == false
                         && score != best!.score {
                         best = (score, a, b, needA)
@@ -869,6 +953,8 @@ enum AI {
                 if best.b >= 0 {
                     out.append(contentsOf:
                         bySuit(naturals.filter { $0.rank == best.b }))
+                } else if best.b == -2 {
+                    out.append(contentsOf: jokerPair)
                 }
                 out.append(contentsOf: wilds.dropFirst(best.needA))
                 ordered = out
