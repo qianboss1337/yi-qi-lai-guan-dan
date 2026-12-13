@@ -7,6 +7,7 @@ struct HomeView: View {
     @ObservedObject var vm: GameViewModel
     var onRules: () -> Void
     var onSettings: () -> Void
+    var onChangelog: () -> Void
 
     var body: some View {
         GeometryReader { geo in
@@ -55,7 +56,7 @@ struct HomeView: View {
                     Spacer()
                     HStack {
                         Spacer()
-                        Text("v2.1.4")
+                        Text("v2.1.5")
                             .font(.system(size: 13, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.goldLight.opacity(0.85))
                             .padding(.trailing, 16)
@@ -70,6 +71,33 @@ struct HomeView: View {
                 // ContentView 更高层，不会被漂浮牌盖住。
                 FloatingCardsView(size: geo.size)
                     .zIndex(100)
+
+                // 右上角常驻「更新日志」按钮（v2.1.5 Hayden
+                // 要求）：图层在漂浮牌之上保证可点不被挡；
+                // 首页内容层已在安全区内，避开灵动岛。
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            SoundManager.shared.click()
+                            SoundManager.shared.haptic()
+                            onChangelog()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "doc.text.fill")
+                                Text("更新日志")
+                            }
+                            .font(.system(size: 14, weight: .bold))
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                        }
+                        .buttonStyle(NavyGoldButtonStyle())
+                    }
+                    Spacer()
+                }
+                .padding(.trailing, 14)
+                .padding(.top, 6)
+                .zIndex(110)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }

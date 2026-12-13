@@ -20,6 +20,9 @@ struct ContentView: View {
     @AppStorage("announcement.seenVersion")
     private var seenAnnouncementVersion = ""
     @State private var showAnnouncement = false
+    // 更新日志（v2.1.5）：首页右上角常驻按钮手动打开，
+    // 与首次自动弹公告互不影响
+    @State private var showChangelog = false
 
     init(vm: GameViewModel) {
         _vm = ObservedObject(wrappedValue: vm)
@@ -37,7 +40,8 @@ struct ContentView: View {
                 if vm.screen == .home {
                     HomeView(vm: vm,
                              onRules: { showRules = true },
-                             onSettings: { showSettings = true })
+                             onSettings: { showSettings = true },
+                             onChangelog: { showChangelog = true })
                         .scaleEffect(showLaunch ? 0.985 : 1.0)
                 } else {
                     TableView(vm: vm, settings: settings,
@@ -93,6 +97,16 @@ struct ContentView: View {
                     }
                     .transition(.opacity)
                     .zIndex(18)
+                }
+
+                if showChangelog {
+                    ChangelogView(size: geo.size) {
+                        withAnimation(.easeInOut(duration: 0.25)) {
+                            showChangelog = false
+                        }
+                    }
+                    .transition(.opacity)
+                    .zIndex(19)
                 }
 
                 // 旋转提示在启动动画播完后才出现（动画期间锁竖屏）
@@ -158,13 +172,14 @@ struct ContentView: View {
     /// 设置/联机大厅开着时不抢弹（关掉回首页再检查）。
     private func maybeShowAnnouncement(landscape: Bool) {
         guard !showLaunch, landscape, vm.screen == .home,
-              !showAnnouncement, !showRules, !showSettings,
-              !lan.showLobby,
+              !showAnnouncement, !showChangelog, !showRules,
+              !showSettings, !lan.showLobby,
               seenAnnouncementVersion != Announcement.current.version
         else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             guard !showLaunch, vm.screen == .home,
-                  !showRules, !showSettings, !lan.showLobby,
+                  !showChangelog, !showRules, !showSettings,
+                  !lan.showLobby,
                   seenAnnouncementVersion
                     != Announcement.current.version else { return }
             showAnnouncement = true
@@ -651,7 +666,7 @@ struct RulesView: View {
     }
 }
 
-// MARK: - 更新公告（v2.1.4）
+// MARK: - 更新公告与更新日志（v2.1.4 / v2.1.5）
 
 /// 更新公告内容（易维护条目列表）：今后升版只改这里的
 /// version 与 items，公告会因版本变化在首次进入首页
@@ -665,16 +680,72 @@ struct Announcement {
     var version: String
     var items: [Item]
 
-    static let current = Announcement(
-        version: "2.1.4",
-        items: [
-            Item(icon: "🕐",
-                 title: "牌桌左上角新增状态栏，显示时间、电量和网络",
-                 desc: ""),
-            Item(icon: "▶️",
-                 title: "快速一局结算新增「再来一局」，点一下直接重开",
-                 desc: ""),
-        ])
+    /// 历次版本更新日志（新→旧）：首页右上角「更新日志」
+    /// 按钮打开的列表与首次自动弹公告共用这份数据，
+    /// 今后升版在最前面加一条即可。
+    static let history: [Announcement] = [
+        Announcement(
+            version: "2.1.5",
+            items: [
+                Item(icon: "📜",
+                     title: "首页右上角新增常驻「更新日志」按钮",
+                     desc: "随时查看历次版本更新内容"),
+            ]),
+        Announcement(
+            version: "2.1.4",
+            items: [
+                Item(icon: "🕐",
+                     title: "牌桌左上角新增状态栏，显示时间、电量和网络",
+                     desc: ""),
+                Item(icon: "▶️",
+                     title: "快速一局结算新增「再来一局」，点一下直接重开",
+                     desc: ""),
+                Item(icon: "🫥",
+                     title: "按住牌桌空白处，手牌和倒计时变半透明",
+                     desc: "松开恢复，方便看清桌面"),
+                Item(icon: "🎉",
+                     title: "首次进入首页横屏页弹出更新公告",
+                     desc: "同一版本只弹一次"),
+            ]),
+        Announcement(
+            version: "2.1.3",
+            items: [
+                Item(icon: "▶️",
+                     title: "快速一局结算新增「再来一局」按钮",
+                     desc: "点击直接重新发牌开新一局"),
+            ]),
+        Announcement(
+            version: "2.1.2",
+            items: [
+                Item(icon: "🔄",
+                     title: "出牌顺序改为正规掼蛋逆时针",
+                     desc: "下家在右手边，发牌同步逆时针连发"),
+            ]),
+        Announcement(
+            version: "2.1.1",
+            items: [
+                Item(icon: "🎴",
+                     title: "发牌动画完整播放约 2.8 秒后才开打",
+                     desc: "修复所有模式发牌没播完就出牌"),
+            ]),
+        Announcement(
+            version: "2.1.0",
+            items: [
+                Item(icon: "📶",
+                     title: "新增局域网联机",
+                     desc: "同 WiFi 建房/自动发现加入，不满四人 AI 补位，掉线托管自动重连"),
+            ]),
+        Announcement(
+            version: "2.0.37",
+            items: [
+                Item(icon: "🧹",
+                     title: "全面代码审查清理优化",
+                     desc: "删除死代码、修正过时文案，功能零回退"),
+            ]),
+    ]
+
+    /// 当前版本公告（首次进首页自动弹出用）
+    static let current = history[0]
 }
 
 /// 精美更新公告弹窗（v2.1.4 Hayden 要求精美无比）：
@@ -944,5 +1015,244 @@ private struct AnnouncementView: View {
                         value: glowPulse)
             }
         }
+    }
+}
+
+/// 更新日志页（v2.1.5）：首页右上角常驻按钮打开，
+/// 复用更新公告的精美样式（深蓝渐变 + 双层金边 +
+/// 四角菱形饰 + 大小王点缀），历次版本条目可滚动，
+/// 关闭返回首页。数据来自 Announcement.history。
+private struct ChangelogView: View {
+    var size: CGSize
+    var onClose: () -> Void
+
+    @State private var appeared = false
+    @State private var glowPulse = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.62)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { close() }
+            card
+                .frame(width: min(680, size.width - 56))
+                .frame(maxHeight: size.height - 32)
+                .scaleEffect(appeared ? 1 : 0.86)
+                .offset(y: appeared ? 0 : 24)
+                .opacity(appeared ? 1 : 0)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.55,
+                                  dampingFraction: 0.74)) {
+                appeared = true
+            }
+            withAnimation(.easeInOut(duration: 1.6)
+                            .repeatForever(autoreverses: true)) {
+                glowPulse = true
+            }
+        }
+    }
+
+    private var card: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(Announcement.history.enumerated()),
+                            id: \.offset) { index, entry in
+                        versionSection(entry)
+                        if index < Announcement.history.count - 1 {
+                            LinearGradient(
+                                colors: [Theme.gold.opacity(0),
+                                         Theme.gold.opacity(0.4),
+                                         Theme.gold.opacity(0)],
+                                startPoint: .leading,
+                                endPoint: .trailing)
+                                .frame(height: 1)
+                                .padding(.horizontal, 26)
+                                .padding(.vertical, 4)
+                        }
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            Button {
+                close()
+            } label: {
+                Text("关闭")
+                    .font(.system(size: 18, weight: .black,
+                                  design: .rounded))
+                    .padding(.horizontal, 58)
+                    .padding(.vertical, 12)
+            }
+            .buttonStyle(NavyGoldButtonStyle(prominent: true))
+            .shadow(color: Theme.gold.opacity(glowPulse ? 0.7 : 0.4),
+                    radius: glowPulse ? 15 : 8, y: 3)
+            .padding(.top, 8)
+            .padding(.bottom, 18)
+        }
+        .background(
+            ZStack {
+                LinearGradient(
+                    colors: [Theme.navyLight, Theme.navy,
+                             Theme.navyDeep],
+                    startPoint: .top, endPoint: .bottom)
+                Ellipse()
+                    .fill(RadialGradient(
+                        colors: [Theme.gold.opacity(
+                                    glowPulse ? 0.32 : 0.2),
+                                 Color.clear],
+                        center: .center, startRadius: 6,
+                        endRadius: 300))
+                    .frame(height: 240)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .offset(y: -90)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26)))
+        .overlay(RoundedRectangle(cornerRadius: 26)
+            .strokeBorder(Theme.goldBorder, lineWidth: 2.4))
+        .overlay(RoundedRectangle(cornerRadius: 20)
+            .strokeBorder(Theme.gold.opacity(0.45), lineWidth: 1)
+            .padding(6))
+        .overlay(cornerOrnaments)
+        .shadow(color: Theme.gold.opacity(glowPulse ? 0.42 : 0.28),
+                radius: glowPulse ? 28 : 18, y: 8)
+        .shadow(color: .black.opacity(0.65), radius: 26, y: 12)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 14) {
+            CardFaceView(rankText: "", suitText: "", isRed: false,
+                         joker: 1, width: 42, selected: true)
+                .rotationEffect(.degrees(-11))
+                .offset(y: 4)
+            VStack(spacing: 5) {
+                HStack(spacing: 10) {
+                    ornamentLine(flipped: true)
+                    Text("◆")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.gold)
+                    Text("更新日志")
+                        .font(.system(size: 26, weight: .black,
+                                      design: .rounded))
+                        .foregroundStyle(Theme.goldGradient)
+                        .shadow(color: Theme.gold.opacity(0.55),
+                                radius: 10)
+                    Text("◆")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Theme.gold)
+                    ornamentLine(flipped: false)
+                }
+                Text("一起来掼蛋 · 历次版本更新")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(Theme.cream.opacity(0.85))
+            }
+            CardFaceView(rankText: "", suitText: "", isRed: true,
+                         joker: 2, width: 42, selected: true)
+                .rotationEffect(.degrees(11))
+                .offset(y: 4)
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, 18)
+        .padding(.bottom, 8)
+    }
+
+    private func versionSection(_ entry: Announcement) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text("v\(entry.version)")
+                    .font(.system(size: 14, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(
+                        Color(red: 0.35, green: 0.20, blue: 0.0))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 3)
+                    .background(Theme.goldGradient, in: Capsule())
+                    .overlay(Capsule().strokeBorder(
+                        Theme.goldLight, lineWidth: 1))
+                if entry.version == Announcement.current.version {
+                    Text("当前版本")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(Theme.goldLight)
+                }
+                LinearGradient(
+                    colors: [Theme.gold.opacity(0.7),
+                             Theme.gold.opacity(0)],
+                    startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 1.2)
+            }
+            .padding(.horizontal, 30)
+            .padding(.top, 8)
+            ForEach(Array(entry.items.enumerated()),
+                    id: \.offset) { _, item in
+                itemRow(item)
+            }
+        }
+    }
+
+    private func itemRow(_ item: Announcement.Item) -> some View {
+        HStack(spacing: 13) {
+            Text(item.icon)
+                .font(.system(size: 17))
+                .foregroundStyle(Theme.goldLight)
+                .frame(width: 38, height: 38)
+                .background(
+                    RadialGradient(
+                        colors: [Theme.gold.opacity(0.32),
+                                 Theme.gold.opacity(0.10)],
+                        center: .center, startRadius: 2,
+                        endRadius: 22),
+                    in: Circle())
+                .overlay(Circle().strokeBorder(
+                    Theme.gold.opacity(0.65), lineWidth: 1.2))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.system(size: 15.5, weight: .black,
+                                  design: .rounded))
+                    .foregroundStyle(Theme.cream)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !item.desc.isEmpty {
+                    Text(item.desc)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.cream.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 30)
+        .padding(.vertical, 6)
+    }
+
+    private func ornamentLine(flipped: Bool) -> some View {
+        LinearGradient(
+            colors: flipped
+                ? [Theme.gold.opacity(0), Theme.gold.opacity(0.85)]
+                : [Theme.gold.opacity(0.85), Theme.gold.opacity(0)],
+            startPoint: .leading, endPoint: .trailing)
+            .frame(width: 44, height: 1.6)
+    }
+
+    private var cornerOrnaments: some View {
+        GeometryReader { geo in
+            ForEach(0..<4, id: \.self) { corner in
+                Text("◆")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.goldGradient)
+                    .shadow(color: Theme.gold.opacity(0.7),
+                            radius: 4)
+                    .position(
+                        x: corner % 2 == 0 ? 14 : geo.size.width - 14,
+                        y: corner < 2 ? 14 : geo.size.height - 14)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func close() {
+        SoundManager.shared.click()
+        SoundManager.shared.haptic()
+        onClose()
     }
 }
