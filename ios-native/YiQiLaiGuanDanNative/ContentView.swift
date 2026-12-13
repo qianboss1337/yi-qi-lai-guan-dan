@@ -655,7 +655,7 @@ struct RulesView: View {
 
 /// 更新公告内容（易维护条目列表）：今后升版只改这里的
 /// version 与 items，公告会因版本变化在首次进入首页
-/// 横屏页重新弹出一次。文案待 Hayden 确认后定稿替换。
+/// 横屏页重新弹出一次。v2.1.4 文案 Hayden 已定稿。
 struct Announcement {
     struct Item {
         var icon: String
@@ -668,21 +668,12 @@ struct Announcement {
     static let current = Announcement(
         version: "2.1.4",
         items: [
-            Item(icon: "hand.tap.fill",
-                 title: "按住空白看牌桌",
-                 desc: "按住牌桌空白处不放，手牌和倒计时变半透明，松开恢复"),
-            Item(icon: "clock.fill",
-                 title: "左上角状态栏",
-                 desc: "时间、网络和电量一目了然"),
-            Item(icon: "arrow.counterclockwise",
-                 title: "逆时针出牌",
-                 desc: "正规掼蛋顺序，下家在右手边"),
-            Item(icon: "wifi",
-                 title: "局域网联机",
-                 desc: "同一 WiFi 建房加入，AI 补位，含联机自测"),
-            Item(icon: "arrow.clockwise",
-                 title: "快速一局再来一局",
-                 desc: "结算页一键重新发牌开新局"),
+            Item(icon: "🕐",
+                 title: "牌桌左上角新增状态栏，显示时间、电量和网络",
+                 desc: ""),
+            Item(icon: "▶️",
+                 title: "快速一局结算新增「再来一局」，点一下直接重开",
+                 desc: ""),
         ])
 }
 
@@ -798,8 +789,8 @@ private struct AnnouncementView: View {
                     Text("◆")
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.gold)
-                    Text("更新公告")
-                        .font(.system(size: 31, weight: .black,
+                    Text("一起来掼蛋 v\(announcement.version) 更新公告")
+                        .font(.system(size: 25, weight: .black,
                                       design: .rounded))
                         .foregroundStyle(Theme.goldGradient)
                         .shadow(color: Theme.gold.opacity(0.55),
@@ -820,7 +811,7 @@ private struct AnnouncementView: View {
                         .background(Theme.goldGradient, in: Capsule())
                         .overlay(Capsule().strokeBorder(
                             Theme.goldLight, lineWidth: 1))
-                    Text("一起来掼蛋 · 新版本来啦")
+                    Text("新版本来啦")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(Theme.cream.opacity(0.85))
                 }
@@ -846,8 +837,8 @@ private struct AnnouncementView: View {
 
     private func itemRow(_ item: Announcement.Item) -> some View {
         HStack(spacing: 14) {
-            Image(systemName: item.icon)
-                .font(.system(size: 17, weight: .bold))
+            Text(item.icon)
+                .font(.system(size: 19))
                 .foregroundStyle(Theme.goldLight)
                 .frame(width: 42, height: 42)
                 .background(
@@ -865,10 +856,12 @@ private struct AnnouncementView: View {
                     .font(.system(size: 16.5, weight: .black,
                                   design: .rounded))
                     .foregroundStyle(Theme.cream)
-                Text(item.desc)
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Theme.cream.opacity(0.78))
-                    .fixedSize(horizontal: false, vertical: true)
+                if !item.desc.isEmpty {
+                    Text(item.desc)
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(Theme.cream.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 0)
             Text("◆")
@@ -881,6 +874,11 @@ private struct AnnouncementView: View {
 
     private var footer: some View {
         VStack(spacing: 8) {
+            Text("祝打牌愉快，头游常伴！")
+                .font(.system(size: 15, weight: .black,
+                              design: .rounded))
+                .foregroundStyle(Theme.goldGradient)
+                .shadow(color: Theme.gold.opacity(0.5), radius: 6)
             Text("◆  🐔  ◆  🥚  ◆")
                 .font(.system(size: 12))
                 .foregroundStyle(Theme.gold.opacity(0.85))
