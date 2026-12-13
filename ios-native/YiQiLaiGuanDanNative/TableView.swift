@@ -789,7 +789,7 @@ struct TableView: View {
         return ZStack {
             ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
                 CardView(card: card, width: cardW,
-                         selected: highlight, levelRank: vm.roundLevel, dimmed: true)
+                         selected: highlight, levelRank: vm.roundLevel)
                     .equatable()
                     .offset(x: CGFloat(index) * step - (totalW - cardW) / 2)
             }
@@ -1080,7 +1080,7 @@ struct TableView: View {
             ForEach(Array(hand.enumerated()), id: \.offset) { index, card in
                 let isSel = vm.selected.contains(card.id)
                 CardView(card: card, width: cardW, selected: isSel,
-                         levelRank: vm.roundLevel, dimmed: true)
+                         levelRank: vm.roundLevel, dimmed: vm.trustee || vm.noBeat)
                     .equatable()
                     .position(x: startX + CGFloat(index) * step + cardW / 2,
                               y: handH - 6 - cardW * 0.71 - (isSel ? 12 : 0))
