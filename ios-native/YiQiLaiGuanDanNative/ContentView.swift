@@ -680,16 +680,18 @@ struct Announcement {
     var version: String
     var items: [Item]
 
-    /// 历次版本更新日志（新→旧）：首页右上角「更新日志」
-    /// 按钮打开的列表与首次自动弹公告共用这份数据，
-    /// 今后升版在最前面加一条即可。
+    /// 历次版本更新日志（新→旧，结构化版本条目列表）：
+    /// 首页右上角「更新日志」按钮打开的列表与首次自动弹
+    /// 公告共用这份数据。规矩（Hayden 2026-12-13 定）：
+    /// 每次升版必须在最前面新增一条本版条目，日志写什么
+    /// 内容由 Hayden 决定，先发他确认文案后再定稿打包。
     static let history: [Announcement] = [
         Announcement(
             version: "2.1.5",
             items: [
-                Item(icon: "📜",
-                     title: "首页右上角新增常驻「更新日志」按钮",
-                     desc: "随时查看历次版本更新内容"),
+                Item(icon: "📋",
+                     title: "首页右上角新增「更新日志」按钮",
+                     desc: "随时查看历次更新"),
             ]),
         Announcement(
             version: "2.1.4",

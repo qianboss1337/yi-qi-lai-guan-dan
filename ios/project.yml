@@ -7,7 +7,7 @@ targets:
   YiQiLaiGuanDan:
     type: application
     platform: iOS
-    # 全原生版 v2.1.5（首页更新日志按钮）：源码主目录在 ../ios-native，这里只是借用已有
+    # 全原生版 v2.1.5（首页更新日志按钮，日志文案 Hayden 已定稿）：源码主目录在 ../ios-native，这里只是借用已有
     # Build IPA workflow（push ios/** 触发）的构建入口，跨目录引用原生源码。
     # 旧壳版完整备份在 ios-shell-backup/，可随时回退。
     sources:
