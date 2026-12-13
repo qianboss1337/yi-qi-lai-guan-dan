@@ -274,10 +274,55 @@ final class LanManager: ObservableObject {
         showLobby = true
         errorText = ""
         if state == .idle {
+            // v2.1.6：进联机页立即主动触发本地网络权限弹窗
+            // （浏览 + 临时监听双路），不等点建房才发现没权限。
+            // 另一台设备曾完全不弹窗：只浏览时部分 iOS 版本/
+            // 侧载签名下弹窗不触发，加 Bonjour 服务注册监听
+            // 强制系统走本地网络授权流程。
             startBrowsing()
+            probeLocalNetworkPermission()
             refreshSeatsPreview()
         }
     }
+
+    /// 本地网络权限探测监听：注册一个临时 Bonjour 服务触发
+    /// 系统「访问本地网络」弹窗，就绪后立即取消，不占房间。
+    private var permissionProbe: NWListener?
+    private func probeLocalNetworkPermission() {
+        guard permissionProbe == nil, state == .idle else { return }
+        let params = NWParameters.tcp
+        params.includePeerToPeer = true
+        guard let probe = try? NWListener(using: params) else { return }
+        probe.service = NWListener.Service(
+            name: "一起来掼蛋权限检测", type: serviceType)
+        probe.newConnectionHandler = { $0.cancel() }
+        probe.stateUpdateHandler = { [weak self] state in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch state {
+                case .ready:
+                    // 权限已允许，探测完成
+                    probe.cancel()
+                    if self.permissionProbe === probe {
+                        self.permissionProbe = nil
+                    }
+                case .failed, .waiting:
+                    self.errorText = Self.localNetworkGuidance
+                    probe.cancel()
+                    if self.permissionProbe === probe {
+                        self.permissionProbe = nil
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        permissionProbe = probe
+        probe.start(queue: .main)
+    }
+
+    static let localNetworkGuidance =
+        "没有本地网络权限：请打开 设置 → 隐私与安全性 → 本地网络 → 打开「一起来掼蛋·原生」，再回来重试"
 
     func closeLobby() {
         // 对局中关大厅只是回牌桌；等待中关大厅 = 离开房间
@@ -312,7 +357,8 @@ final class LanManager: ObservableObject {
             guard let self = self else { return }
             var found: [DiscoveredRoom] = []
             for r in results {
-                if case .service(let name, _, _, _) = r.endpoint {
+                if case .service(let name, _, _, _) = r.endpoint,
+                   name != "一起来掼蛋权限检测" {
                     found.append(DiscoveredRoom(name: name,
                                                 endpoint: r.endpoint))
                 }
@@ -324,7 +370,12 @@ final class LanManager: ObservableObject {
         b.stateUpdateHandler = { [weak self] s in
             if case .failed = s {
                 DispatchQueue.main.async {
-                    self?.errorText = "搜索房间失败，请检查本地网络权限（设置 → 隐私 → 本地网络）"
+                    self?.errorText = Self.localNetworkGuidance
+                }
+            }
+            if case .waiting = s {
+                DispatchQueue.main.async {
+                    self?.errorText = Self.localNetworkGuidance
                 }
             }
         }
@@ -342,6 +393,8 @@ final class LanManager: ObservableObject {
 
     func createRoom() {
         guard state == .idle else { return }
+        permissionProbe?.cancel()
+        permissionProbe = nil
         errorText = ""
         let name = nickname.trimmingCharacters(in: .whitespaces)
         if name.isEmpty {
@@ -368,7 +421,7 @@ final class LanManager: ObservableObject {
                         self.hostAddress = "\(Self.localIP()):\(port)"
                         self.statusText = "房间已创建，等待朋友加入（不满 4 人 AI 补位，可直接开始）"
                     case .failed:
-                        self.errorText = "建房失败，请检查本地网络权限（设置 → 隐私 → 本地网络）后重试"
+                        self.errorText = "建房失败。" + Self.localNetworkGuidance
                         self.teardownHost()
                     default:
                         break

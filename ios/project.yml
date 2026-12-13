@@ -7,7 +7,7 @@ targets:
   YiQiLaiGuanDan:
     type: application
     platform: iOS
-    # 全原生版 v2.1.5（首页更新日志按钮，日志文案 Hayden 已定稿）：源码主目录在 ../ios-native，这里只是借用已有
+    # 全原生版 v2.1.6（修另一台设备启动竖屏裁切与本地网络权限弹窗，日志文案待 Hayden 确认）：源码主目录在 ../ios-native，这里只是借用已有
     # Build IPA workflow（push ios/** 触发）的构建入口，跨目录引用原生源码。
     # 旧壳版完整备份在 ios-shell-backup/，可随时回退。
     sources:
@@ -65,8 +65,8 @@ targets:
       base:
         # 与旧壳版 com.qianboss1337.yiqilaiguandan 并存，方便侧载对比测试
         PRODUCT_BUNDLE_IDENTIFIER: com.qianboss1337.yiqilaiguandan.native
-        MARKETING_VERSION: "2.1.5"
-        CURRENT_PROJECT_VERSION: "49"
+        MARKETING_VERSION: "2.1.6"
+        CURRENT_PROJECT_VERSION: "50"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: ../ios-native/YiQiLaiGuanDanNative/Info.plist

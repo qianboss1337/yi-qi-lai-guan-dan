@@ -10,7 +10,9 @@ import UIKit
 ///   切后台回来仍锁定；杀掉 App 重开则重新走首次流程）。
 /// Info.plist 的 UISupportedInterfaceOrientations 保留竖屏+左右横屏，
 /// 实际允许方向由这里的动态 mask 决定。
-final class AppDelegate: NSObject, UIApplicationDelegate {
+@main
+@objc(AppDelegate)
+final class AppDelegate: UIResponder, UIApplicationDelegate {
     /// 当前允许的方向。启动动画期间仅竖屏，动画结束后竖屏+横屏，
     /// 转横屏进入游戏后仅左右横屏。
     /// 静态存储：进程存活期间保持，杀掉 App 后重置为初始值。
@@ -99,25 +101,55 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-@main
-struct YiQiLaiGuanDanNativeApp: App {
-    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var vm = GameViewModel()
+/// 自定义 HostingController（v2.1.6 修另一台设备竖屏裁切）：
+/// SwiftUI 默认 UIHostingController 的 supportedInterfaceOrientations
+/// 优先级高于 AppDelegate 的 supportedInterfaceOrientationsFor，
+/// 部分设备/iOS 版本上 AppDelegate 动态 mask 被绕过，转回竖屏后
+/// 横屏首页被裁切显示。重写根控制器方向，mask 成为唯一权威。
+final class OrientationHostingController<Content: View>:
+    UIHostingController<Content> {
+    override var supportedInterfaceOrientations:
+        UIInterfaceOrientationMask {
+        AppDelegate.orientationLock
+    }
+    override var shouldAutorotate: Bool { true }
+    override var preferredInterfaceOrientationForPresentation:
+        UIInterfaceOrientation {
+        AppDelegate.orientationLock == .landscape
+            ? .landscapeRight : .portrait
+    }
+}
 
-    var body: some Scene {
-        WindowGroup {
-            ContentView(vm: vm)
-                .onAppear {
-                    AppDelegate.paintWindowBackgrounds()
-                    SoundManager.shared.settings = vm.settings
-                    SoundManager.shared.setBGM(vm.settings.bgm)
-                    // 预热发牌音效播放器池，避免发牌时主线程新建播放器掉帧
-                    SoundManager.shared.prepareDealSounds()
-                    // 后台预渲染全部牌面图 + 预加载语音数据（v2.0.11）：
-                    // 第一局发牌/首句语音不再在主线程现渲染/现解析
-                    CardImageCache.prewarm()
-                    SoundManager.shared.preloadVoiceData()
-                }
-        }
+/// UIKit 场景入口（v2.1.6）：用自定义 HostingController 承载
+/// SwiftUI 根视图，保证启动锁竖屏、进游戏锁横屏在所有设备生效。
+@objc(SceneDelegate)
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private var vm: GameViewModel?
+
+    func scene(_ scene: UIScene,
+               willConnectTo session: UISceneSession,
+               options connectionOptions:
+                   UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let vm = GameViewModel()
+        self.vm = vm
+        let root = ContentView(vm: vm)
+            .onAppear {
+                AppDelegate.paintWindowBackgrounds()
+                SoundManager.shared.settings = vm.settings
+                SoundManager.shared.setBGM(vm.settings.bgm)
+                SoundManager.shared.prepareDealSounds()
+                CardImageCache.prewarm()
+                SoundManager.shared.preloadVoiceData()
+            }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController =
+            OrientationHostingController(rootView: root)
+        window.backgroundColor =
+            UIColor(red: 0.02, green: 0.05, blue: 0.12, alpha: 1)
+        window.makeKeyAndVisible()
+        self.window = window
+        AppDelegate.paintWindowBackgrounds()
     }
 }

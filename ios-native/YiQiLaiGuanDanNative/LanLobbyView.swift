@@ -3,6 +3,7 @@
 // AI 补位/联机自测。深蓝金边风格与牌桌一致（不用液态玻璃）。
 
 import SwiftUI
+import UIKit
 
 struct LanLobbyView: View {
     @ObservedObject var vm: GameViewModel
@@ -30,6 +31,21 @@ struct LanLobbyView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Theme.cream.opacity(0.9))
                             .multilineTextAlignment(.center)
+                    }
+                    if lan.errorText.contains("本地网络") {
+                        Button {
+                            if let url = URL(string:
+                                UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Text("打开系统设置开启本地网络")
+                                .font(.system(size: 15, weight: .black,
+                                              design: .rounded))
+                                .padding(.horizontal, 22)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(NavyGoldButtonStyle(prominent: true))
                     }
                     if !lan.errorText.isEmpty {
                         Text(lan.errorText)

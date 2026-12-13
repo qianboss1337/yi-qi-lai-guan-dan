@@ -37,6 +37,11 @@ struct ContentView: View {
                 // 根底色铺满物理屏幕：旋转过渡露出边缘也是深蓝，
                 // 不闪白边（v2.0.15）
                 Theme.navyDeep.ignoresSafeArea()
+                // v2.1.6：竖屏绝不渲染横屏布局（另一台设备首页
+                // 被裁切的根源之一）。启动动画后只要还是竖屏，
+                // 只显示旋转提示；首页/牌桌/设置/规则/联机面板
+                // 全部等转到横屏才出现。
+                if landscape || showLaunch {
                 if vm.screen == .home {
                     HomeView(vm: vm,
                              onRules: { showRules = true },
@@ -109,8 +114,11 @@ struct ContentView: View {
                     .zIndex(19)
                 }
 
-                // 旋转提示在启动动画播完后才出现（动画期间锁竖屏）
-                if !showLaunch && !landscape && !seenLandscape {
+                }
+                // 旋转提示：启动动画播完后只要竖屏就完整显示，
+                // 不再因见过横屏退休——方向锁定失效/被系统
+                // 方向锁挡住时也不会露出裁切的横屏布局。
+                if !showLaunch && !landscape {
                     RotateHintView()
                         .transition(.opacity)
                         .zIndex(20)
@@ -206,6 +214,15 @@ private struct RotateHintView: View {
                         .font(.system(size: 26, weight: .black, design: .rounded))
                         .foregroundStyle(Theme.goldGradient)
                     Text("一起来掼蛋 · 横屏牌桌更宽敞")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.cream.opacity(0.8))
+                    Text("若旋转手机没反应，请从屏幕右上角下滑打开控制中心，关闭「方向锁定」后再旋转")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Theme.goldLight.opacity(0.95))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                    // 占位行保持原副标题样式结构
+                    Text("")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.cream.opacity(0.8))
                 }
@@ -686,6 +703,14 @@ struct Announcement {
     /// 每次升版必须在最前面新增一条本版条目，日志写什么
     /// 内容由 Hayden 决定，先发他确认文案后再定稿打包。
     static let history: [Announcement] = [
+        // v2.1.6 日志草稿：文案待 Hayden 确认后定稿
+        Announcement(
+            version: "2.1.6",
+            items: [
+                Item(icon: "📱",
+                     title: "修复部分设备启动竖屏显示异常",
+                     desc: "草稿，待确认"),
+            ]),
         Announcement(
             version: "2.1.5",
             items: [
